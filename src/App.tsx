@@ -1,12 +1,8 @@
-import React, { useState, useEffect, useRef } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import React, { Suspense, lazy, useState, useEffect, useRef } from "react";
+import { motion, AnimatePresence, type Variants } from "motion/react";
 import {
-  Sun,
-  Moon,
   Shield,
-  Lock,
-  Unlock,
-  Crown,
+  Lock, Crown,
   Users,
   FileText,
   Sparkles,
@@ -16,50 +12,37 @@ import {
   ArrowRight,
   Check,
   Plus,
-  AlertCircle,
-  RefreshCw,
-  Smartphone,
-  TrendingUp,
-  Info,
-  Heart,
+  AlertCircle, Smartphone,
+  TrendingUp, Heart,
   Calendar,
   Menu,
-  X,
-  HelpCircle,
-  Eye,
-  ChevronLeft,
-  Target,
-  Volume2,
-  User,
-  Database,
-  Youtube,
+  X, ChevronLeft, Youtube,
   BookText,
   Map as MapIcon,
   Settings,
-  MessageSquare,
+  MessageSquare
 } from "lucide-react";
 import {
   UserProfile,
   CheckIn,
-  Task,
-  SovereigntyScore,
-  WeeklyReport,
-  RehearseSession,
+  Task
 } from "./types";
 import {
   db,
+  locationFor,
   getActiveUser,
-  seedUserData,
-  authenticateSupabase,
-  supabase,
-} from "./lib/supabase";
+  setPassword,
+  checkPassword
+} from "./lib/storage";
+import { startDemo } from "./lib/sample";
+import { dayOf } from "./lib/dates";
+import { currentScore, gradeFor } from "./lib/score";
+import { calmestTimes, stressByDay, summarize } from "./lib/patterns";
 import { getAffirmation } from "./data/affirmations";
 
 // Modular Views
-import SovereigntyScoreView from "./components/SovereigntyScoreView";
 import WeeklyReportView from "./components/WeeklyReportView";
 import SafeCirclesView from "./components/SafeCirclesView";
-import PatternPredictionView from "./components/PatternPredictionView";
 import RehearsePlayground from "./components/RehearsePlayground";
 import { HeyvinLogo } from "./components/HeyvinLogo";
 
@@ -70,31 +53,26 @@ import { MorningBriefingCard } from "./components/MorningBriefingCard";
 import { FocusLockView } from "./components/FocusLockView";
 import { TherapeuticCopingSuite } from "./components/TherapeuticCopingSuite";
 import { SovereignSettingsView } from "./components/SovereignSettingsView";
-import { SovereignChroniclesFeed } from "./components/SovereignChroniclesFeed";
 import { LandingInteractiveShowcase } from "./components/LandingInteractiveShowcase";
 import ConfettiCelebration from "./components/ConfettiCelebration";
-import { WaitlistLandingView } from "./components/WaitlistLandingView";
 import { PremiumUnlockScreen } from "./components/PremiumUnlockScreen";
 import { SovereignHotlineView } from "./components/SovereignHotlineView";
 
 // ===== NEW ANIMATION COMPONENTS =====
-import { AnimatedBackground } from "./components/AnimatedBackground";
 import { ScrollReveal } from "./components/ScrollReveal";
 import { GradientMesh } from "./components/GradientMesh";
-import { AnimatedCursor } from "./components/AnimatedCursor";
 import { MagneticButton } from "./components/MagneticButton";
-import { AnimatedCounter } from "./components/AnimatedCounter";
 import { AnimatedThemeToggle } from "./components/AnimatedThemeToggle";
-import { ParallaxCard } from "./components/ParallaxCard";
-import { AnimatedNotification } from "./components/AnimatedNotification";
-import { AnimatedLoader } from "./components/AnimatedLoader";
 import { AnimatedGradientText } from "./components/AnimatedGradientText";
 
 // ===== HOOKS =====
 import { useTypewriter } from "./hooks/useTypewriter";
-import { useScrollAnimation } from "./hooks/useScrollAnimation";
 
-const cardVariants = {
+// The two screens with charts bring a large library, so they are loaded when they are opened.
+const SovereigntyScoreView = lazy(() => import("./components/SovereigntyScoreView"));
+const PatternPredictionView = lazy(() => import("./components/PatternPredictionView"));
+
+const cardVariants: Variants = {
   hidden: { opacity: 0, y: 15 },
   visible: (i: number) => ({
     opacity: 1,
@@ -107,7 +85,7 @@ const cardVariants = {
   }),
 };
 
-const tabContentVariants = {
+const tabContentVariants: Variants = {
   hidden: { opacity: 0, y: 10 },
   visible: {
     opacity: 1,
@@ -118,20 +96,6 @@ const tabContentVariants = {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-
-  const [currentPath, setCurrentPath] = useState(
-    () => window.location.pathname,
-  );
-  useEffect(() => {
-    const handlePopState = () => setCurrentPath(window.location.pathname);
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
-
-  const navigateTo = (path: string) => {
-    window.history.pushState({}, "", path);
-    setCurrentPath(path);
-  };
 
   const [activeTab, setActiveTab] = useState<string>("today");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -168,17 +132,8 @@ export default function App() {
   const handleUnlockPremium = () => {
     setIsPremiumUnlocked(true);
     localStorage.setItem("heyvin_premium_unlocked", "true");
-    triggerSuccessToast("👑 Premium unlocked successfully!");
-    setShowConfetti(true);
+    triggerSuccessToast("Premium is on. No payment was taken.");
     setShowThemePremiumModal(false);
-  };
-
-  const handleLockPremium = () => {
-    setIsPremiumUnlocked(false);
-    localStorage.removeItem("heyvin_premium_unlocked");
-    setTheme("haven");
-    localStorage.setItem("heyvin_theme", "haven");
-    triggerSuccessToast("Premium tier locked.");
   };
 
   const [stealthActive, setStealthActive] = useState<boolean>(() => {
@@ -192,9 +147,6 @@ export default function App() {
   const [signinPassword, setSigninPassword] = useState("");
   const [signupName, setSignupName] = useState("");
   const [signupEmail, setSignupEmail] = useState("");
-  const [signupLocation, setSignupLocation] = useState<
-    "Lagos" | "Delhi" | "Mexico" | "Other"
-  >("Lagos");
   const [signupBasedIn, setSignupBasedIn] = useState<
     "Nigeria" | "India" | "Mexico" | "Other"
   >("Nigeria");
@@ -205,12 +157,6 @@ export default function App() {
     "University degree" | "Career growth" | "Starting a business"
   >("University degree");
 
-  const [googleAuthUser, setGoogleAuthUser] = useState<{
-    email: string;
-    name: string;
-  } | null>(null);
-  const [oauthLoading, setOauthLoading] = useState(false);
-  const [showOAuthHelp, setShowOAuthHelp] = useState(false);
   const [signUpStep, setSignUpStep] = useState<number>(1);
 
   const [stressLevel, setStressLevel] = useState<number>(40);
@@ -242,7 +188,7 @@ export default function App() {
       );
     });
 
-  const [logoClicks, setLogoClicks] = useState(0);
+  const [, setLogoClicks] = useState(0);
   const logoClickTimeout = useRef<any>(null);
 
   // ===== TYPEWRITER HOOK FOR HERO =====
@@ -259,88 +205,10 @@ export default function App() {
   });
 
   useEffect(() => {
-    const checkSupabaseSession = async () => {
-      if (!supabase) return;
-      try {
-        const { data: { session }, error } = await supabase.auth.getSession();
-        if (session && session.user) {
-          const sbUser = session.user;
-          const userEmail = sbUser.email || "";
-          
-          // Hunt for user profile by email or Supabase uid in registry
-          const allUsers = db.getAllUsers();
-          let matchedUser = allUsers.find(
-            (u: UserProfile) => u.email.toLowerCase() === userEmail.toLowerCase() || u.uid === sbUser.id
-          );
-          
-          if (!matchedUser) {
-            // Unregistered OAuth. Provision beautiful base profile.
-            const name = sbUser.user_metadata?.full_name || sbUser.user_metadata?.name || userEmail.split("@")[0] || "Sovereign Sister";
-            matchedUser = {
-              uid: sbUser.id,
-              username: name,
-              email: userEmail,
-              location: "Other",
-              based_in: "Other",
-              home_situation: "Living with parents",
-              primary_goal: "Career growth",
-              created_at: new Date().toISOString(),
-            };
-            db.createUser(matchedUser);
-            seedUserData(matchedUser.uid, matchedUser.location);
-          }
-          
-          // Log in locally
-          setCurrentUser(matchedUser);
-          localStorage.setItem("heyvin_current_user", JSON.stringify(matchedUser));
-          
-          // Bind setGoogleAuthUser for UI indicator
-          setGoogleAuthUser({
-            email: userEmail,
-            name: matchedUser.username,
-          });
-          
-          loadUserData(matchedUser.uid);
-          
-          // sync
-          db.syncFromCloud(matchedUser.uid).then(() => {
-            loadUserData(matchedUser.uid);
-          });
-
-          triggerSuccessToast(`Welcome back, ${matchedUser.username}! 🛡️`);
-          
-          // Clear URL hash cleanly
-          if (window.history.pushState) {
-            window.history.pushState("", document.title, window.location.pathname + window.location.search);
-          }
-        }
-      } catch (err) {
-        console.error("Error retrieving Supabase session on startup:", err);
-      }
-    };
-
     const sessionUser = getActiveUser();
     if (sessionUser) {
       setCurrentUser(sessionUser);
       loadUserData(sessionUser.uid);
-      authenticateSupabase(sessionUser.uid).then(() => {
-        db.syncFromCloud(sessionUser.uid).then(() =>
-          loadUserData(sessionUser.uid),
-        );
-      });
-      
-      if (supabase) {
-        supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session && session.user) {
-            setGoogleAuthUser({
-              email: session.user.email || "",
-              name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || session.user.email?.split("@")[0] || "Sovereign Sister",
-            });
-          }
-        });
-      }
-    } else {
-      checkSupabaseSession();
     }
   }, []);
 
@@ -350,6 +218,7 @@ export default function App() {
     } else {
       document.title = "Heyvin AI — Your Private Focus Companion";
     }
+    localStorage.setItem("stealth_active", String(stealthActive)); // the cover stays on after a reload
   }, [stealthActive]);
 
   const loadUserData = (uid: string) => {
@@ -359,189 +228,61 @@ export default function App() {
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!signupName.trim()) return;
-    const uuid = () => Math.random().toString(36).substr(2, 9);
+    const email = signupEmail.trim().toLowerCase();
+    if (!signupName.trim() || !email || !signupPassword) return;
+    if (db.getAllUsers().some((u) => u.email.toLowerCase() === email)) {
+      triggerSuccessToast("That email already has an account in this browser. Please sign in.");
+      setSigninEmail(email);
+      setAuthMode("signin");
+      return;
+    }
     const newUser: UserProfile = {
-      uid: uuid(),
+      uid: Math.random().toString(36).slice(2, 11),
       username: signupName.trim(),
-      email: signupEmail.trim() || googleAuthUser?.email || "",
-      location: signupLocation,
+      email,
+      location: locationFor(signupBasedIn),
       based_in: signupBasedIn,
       home_situation: signupHomeSituation,
       primary_goal: signupPrimaryGoal,
       created_at: new Date().toISOString(),
     };
+    await setPassword(newUser.uid, signupPassword);
+    setSignupPassword("");
     db.createUser(newUser);
-    seedUserData(newUser.uid, newUser.location);
     setCurrentUser(newUser);
     loadUserData(newUser.uid);
-    authenticateSupabase(newUser.uid);
   };
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    const users = db.getAllUsers();
-    const found = users.find(
-      (u: UserProfile) => u.email === signinEmail.trim(),
-    );
-    if (found) {
-      setCurrentUser(found);
-      loadUserData(found.uid);
-      authenticateSupabase(found.uid);
-    } else {
-      triggerSuccessToast("No account found with that email.");
+    const email = signinEmail.trim().toLowerCase();
+    const found = db.getAllUsers().find((u) => u.email.toLowerCase() === email);
+    const password = found ? await checkPassword(found.uid, signinPassword) : "wrong";
+    if (!found || password === "wrong") {
+      triggerSuccessToast("That email and password do not match an account in this browser.");
+      return;
     }
+    if (password === "none") {
+      await setPassword(found.uid, signinPassword); // an account from before passwords were checked
+      triggerSuccessToast("Password saved. You will need it next time.");
+    }
+    setSigninPassword("");
+    db.updateUserProfile(found); // stay signed in after a reload
+    setCurrentUser(found);
+    loadUserData(found.uid);
   };
 
-  const handleGoogleSignIn = async () => {
-    setOauthLoading(true);
-    try {
-      const result = await supabase?.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: window.location.origin,
-        },
-      });
-      if (result?.error) throw result.error;
-    } catch (err) {
-      triggerSuccessToast(
-        "Google sign-in unavailable. Use local sign-up below.",
-      );
-    } finally {
-      setOauthLoading(false);
-    }
+  const openAuth = (mode: "signup" | "signin") => {
+    setAuthMode(mode);
+    setSignUpStep(1);
+    setGuestView("auth");
   };
 
-  const handleLoadDemoData = () => {
-    if (!currentUser) return;
-    const uuid = () => Math.random().toString(36).substr(2, 9);
-    const user_id = currentUser.uid;
-
-    const demoTasks: Task[] = [
-      {
-        id: uuid(),
-        user_id,
-        title: "Complete JAMB Mathematics past questions (2019-2023)",
-        category: "Academics",
-        completed: false,
-        hours_estimate: 3,
-        created_at: new Date().toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        title: "Draft personal statement for scholarship application",
-        category: "Career Prep",
-        completed: false,
-        hours_estimate: 2,
-        created_at: new Date().toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        title: "Practice saying no to unplanned chores after 8PM",
-        category: "Personal Boundaries",
-        completed: true,
-        hours_estimate: 0.5,
-        created_at: new Date().toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        title: "Set up weekly Google Calendar study blocks",
-        category: "Life Admin",
-        completed: false,
-        hours_estimate: 1,
-        created_at: new Date().toISOString(),
-      },
-    ];
-    db.save(user_id, "tasks", demoTasks);
-
-    const demoCheckins: CheckIn[] = [
-      {
-        id: uuid(),
-        user_id,
-        date: new Date().toISOString().split("T")[0],
-        day_of_week: new Date().getDay(),
-        hour_of_day: 8,
-        stress_level: 55,
-        friction_source: "Heavy family chores",
-        hours_reclaimed: 2.5,
-        notes: "Morning chores delayed study block by 2 hours.",
-        created_at: new Date(Date.now() - 2 * 86400000).toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        date: new Date().toISOString().split("T")[0],
-        day_of_week: 1,
-        hour_of_day: 19,
-        stress_level: 30,
-        friction_source: "Power and tech cutoffs",
-        hours_reclaimed: 3.0,
-        notes: "Evening was quiet. Got 3 focused hours.",
-        created_at: new Date(Date.now() - 1 * 86400000).toISOString(),
-      },
-    ];
-    db.save(user_id, "check_ins", demoCheckins);
-
-    const demoRehearseSessions: RehearseSession[] = [
-      {
-        id: uuid(),
-        user_id,
-        scenario: "Mom asking me to cook during exam revision",
-        user_response:
-          "Mum, I have an exam in 3 days. Can we agree I handle kitchen duties after 6PM only this week?",
-        ai_tips: [
-          "Strong boundary with a clear time limit — well framed.",
-          "Coach: Offer an alternative time slot to reduce resistance.",
-        ],
-        analyzed_response: "Boundary Score: Strong Alternative Proposal.",
-        created_at: new Date(Date.now() - 1 * 86400000).toISOString(),
-      },
-    ];
-    db.save(user_id, "rehearse_sessions", demoRehearseSessions);
-
-    const weekScores: SovereigntyScore[] = [
-      {
-        id: uuid(),
-        user_id,
-        week_start: "Week 1",
-        score: 55,
-        consistency: 15,
-        protection: 18,
-        resilience: 12,
-        growth: 10,
-        created_at: new Date(Date.now() - 14 * 86400000).toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        week_start: "Week 2",
-        score: 64,
-        consistency: 20,
-        protection: 22,
-        resilience: 14,
-        growth: 8,
-        created_at: new Date(Date.now() - 7 * 86400000).toISOString(),
-      },
-      {
-        id: uuid(),
-        user_id,
-        week_start: "Week 3",
-        score: 71,
-        consistency: 22,
-        protection: 24,
-        resilience: 15,
-        growth: 10,
-        created_at: new Date().toISOString(),
-      },
-    ];
-    db.save(user_id, "sovereignty_scores", weekScores);
-
-    setTasks(demoTasks);
-    window.dispatchEvent(new Event("heyvin_db_update"));
-    triggerSuccessToast("Demo data loaded.");
+  const handleTryDemo = () => {
+    const user = startDemo();
+    setCurrentUser(user);
+    loadUserData(user.uid);
+    setActiveTab("today");
   };
 
   const handleLogoClick = () => {
@@ -550,7 +291,6 @@ export default function App() {
       if (next >= 3) {
         const nextStealth = !stealthActive;
         setStealthActive(nextStealth);
-        localStorage.setItem("stealth_active", String(nextStealth));
         if (!nextStealth && currentUser) {
           triggerSuccessToast(`Welcome back, ${currentUser.username}.`);
         }
@@ -646,7 +386,7 @@ export default function App() {
     const newCheck: CheckIn = {
       id: Math.random().toString(36).substr(2, 9),
       user_id: currentUser.uid,
-      date: new Date().toISOString().split("T")[0],
+      date: dayOf(new Date()),
       day_of_week: new Date().getDay(),
       hour_of_day: new Date().getHours(),
       stress_level: stressLevel,
@@ -680,7 +420,6 @@ export default function App() {
     setHoursReclaimed(2.0);
     setJournalNotes("");
 
-    db.calculateSovereigntyScore(currentUser.uid);
     setActiveTab("today");
   };
 
@@ -698,11 +437,6 @@ export default function App() {
     localStorage.removeItem("heyvin_current_user");
     setCurrentUser(null);
     setGuestView("landing");
-  };
-
-  const getLogsCount = () => {
-    if (!currentUser) return 0;
-    return db.get(currentUser.uid, "check_ins").length;
   };
 
   const themeClassHeader =
@@ -724,11 +458,6 @@ export default function App() {
       ? "bg-slate-950 text-slate-100 dark"
       : "bg-[#FAF7F2] text-[#1A1414]";
 
-  const isWaitlistLanding = currentPath.replace(/\/$/, "") === "/landing";
-  if (isWaitlistLanding) {
-    return <WaitlistLandingView onNavigateToApp={() => navigateTo("/")} />;
-  }
-
   return (
     <>
       {/* ===== GLOBAL ANIMATIONS ===== */}
@@ -744,7 +473,8 @@ export default function App() {
           <div className="fixed inset-0 pointer-events-none flex items-center justify-center overflow-hidden z-0 select-none">
             <HeyvinLogo
               size="40vw"
-              className="opacity-[0.012] md:opacity-[0.016] max-w-[340px] max-h-[340px]"
+              opacity={0.03}
+              className="max-w-[340px] max-h-[340px]"
               glowOpacity={0.15}
             />
           </div>
@@ -843,8 +573,7 @@ export default function App() {
                       Sovereignty Premium
                     </strong>{" "}
                     feature. Upgrade to unlock it, plus private journal AI
-                    analysis, weekly reports, pattern prediction, and anonymous
-                    study circles.
+                    analysis, weekly reports and pattern prediction.
                   </p>
                 </div>
                 <div className="space-y-2 pt-2">
@@ -853,7 +582,7 @@ export default function App() {
                     className="w-full py-3 rounded-xl text-xs font-bold text-[#FAF7F2] bg-amber-950 hover:bg-amber-900 transition-all font-sans cursor-pointer flex items-center justify-center gap-2"
                   >
                     <Sparkles size={14} className="text-amber-300" />
-                    <span>Unlock Premium (₦2,000 / $1.49)</span>
+                    <span>Turn on Premium (free in this prototype)</span>
                   </MagneticButton>
                   <button
                     type="button"
@@ -912,9 +641,12 @@ export default function App() {
               <div className="absolute top-40 right-20 w-32 h-32 rounded-full bg-brand-terracotta opacity-5 animate-slow-rotate" /> */}
 
               {/* Floating decorative shapes */}
-              <div className="absolute top-20 left-10 w-48 h-48 rounded-full bg-gradient-warm animate-float-shape pointer-events-none" />
-              <div className="absolute bottom-20 right-10 w-64 h-64 rounded-full bg-gradient-gold animate-orb-pulse pointer-events-none" />
-              <div className="absolute top-40 right-20 w-32 h-32 rounded-full bg-brand-terracotta animate-slow-rotate pointer-events-none" />
+              {/* Soft shapes. They stay pale, because text is read on top of them. */}
+              <div className="absolute inset-0 overflow-hidden pointer-events-none blur-2xl opacity-40">
+                <div className="absolute top-20 left-10 w-48 h-48 rounded-full bg-gradient-warm animate-float-shape pointer-events-none" />
+                <div className="absolute bottom-20 right-10 w-64 h-64 rounded-full bg-gradient-gold animate-orb-pulse pointer-events-none" />
+                <div className="absolute top-40 right-20 w-32 h-32 rounded-full bg-brand-terracotta animate-slow-rotate pointer-events-none" />
+              </div>
 
               {/* Floating particles */}
               <div className="absolute top-1/4 left-1/4 w-3 h-3 rounded-full bg-brand-wine animate-float-particle" />
@@ -941,7 +673,7 @@ export default function App() {
                   </div>
                 </div>
                 <MagneticButton
-                  onClick={() => setGuestView("auth")}
+                  onClick={() => openAuth("signin")}
                   className="btn btn-primary"
                 >
                   Sign In
@@ -953,8 +685,6 @@ export default function App() {
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center text-left w-full">
                   {/* Left: copy */}
                   <div className="lg:col-span-7 space-y-6">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-100 text-[#7C2D3E] font-semibold text-xs uppercase tracking-wider animate-fade-up-delay-1"></div>
-
                     <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold font-serif tracking-tight text-[#1A1414] leading-tight">
                       <AnimatedGradientText
                         gradient="linear-gradient(135deg, #7C2D3E 0%, #C9983A 50%, #7C2D3E 100%)"
@@ -966,9 +696,9 @@ export default function App() {
                     </h1>
 
                     <p className="animate-gentle-float text-sm sm:text-base text-[#46352E] font-semibold leading-relaxed font-sans max-w-xl">
-                      A completely private productivity companion for ambitious
-                      young women. Track your focus, understand your domestic
-                      friction patterns, and protect your study time.
+                      A study companion for ambitious young women. Track your
+                      focus, see when your home is calm, and protect your study
+                      time. Your data stays in your own browser.
                     </p>
 
                     <div className="flex flex-wrap gap-3">
@@ -984,16 +714,16 @@ export default function App() {
                         <ArrowRight size={14} />
                       </MagneticButton>
                       <MagneticButton
-                        onClick={() => setGuestView("auth")}
+                        onClick={() => openAuth("signup")}
                         className="btn btn-secondary"
                       >
                         Sign Up
                       </MagneticButton>
                       <MagneticButton
-                        onClick={() => navigateTo("/landing")}
+                        onClick={handleTryDemo}
                         className="btn btn-ghost border border-[#7C2D3E]/20"
                       >
-                        Waitlist
+                        Try the demo
                       </MagneticButton>
                     </div>
                   </div>
@@ -1016,53 +746,6 @@ export default function App() {
                       <p className="text-xs text-gray-500 leading-normal">
                         Set up in under a minute. No card required.
                       </p>
-                    </div>
-
-                    {/* Google sign-in */}
-                    <div className="space-y-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={handleGoogleSignIn}
-                        disabled={oauthLoading}
-                        className="w-full flex items-center justify-center gap-2.5 py-2.5 px-3 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 focus:ring-2 focus:ring-[#7C2D3E]/10 text-xs text-gray-700 font-bold tracking-wide transition-all shadow-xs cursor-pointer disabled:opacity-55"
-                      >
-                        {oauthLoading ? (
-                          <AnimatedLoader size={24} color="#7C2D3E" />
-                        ) : (
-                          <svg
-                            className="w-3.5 h-3.5"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                          >
-                            <path
-                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                              fill="#4285F4"
-                            />
-                            <path
-                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                              fill="#34A853"
-                            />
-                            <path
-                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                              fill="#FBBC05"
-                            />
-                            <path
-                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                              fill="#EA4335"
-                            />
-                          </svg>
-                        )}
-                        <span>
-                          {oauthLoading
-                            ? "Connecting..."
-                            : "Continue with Google"}
-                        </span>
-                      </button>
-                      <div className="flex items-center justify-center gap-2 text-xs text-gray-400 font-mono">
-                        <div className="h-px bg-gray-200 flex-1" />
-                        <span>OR</span>
-                        <div className="h-px bg-gray-200 flex-1" />
-                      </div>
                     </div>
 
                     {/* Direct inputs */}
@@ -1114,7 +797,7 @@ export default function App() {
                         <ArrowRight size={12} />
                       </MagneticButton>
                       <p className="text-[11px] text-center text-gray-400 font-mono leading-tight">
-                        🔒 Stored locally on your device only.
+                        Everything you write stays in this browser.
                       </p>
                     </div>
                   </div>
@@ -1169,8 +852,8 @@ export default function App() {
                   </ScrollReveal>
                 </div>
 
-                <SovereignChroniclesFeed />
                 <LandingInteractiveShowcase
+                  onTryDemo={handleTryDemo}
                   onSignUpClick={() => {
                     const el = document.getElementById("quick_signup_card");
                     if (el) {
@@ -1185,7 +868,7 @@ export default function App() {
 
               {/* Footer */}
               <div className="w-full max-w-5xl py-6 border-t border-[#EDE8E0] flex flex-col sm:flex-row items-center justify-between text-xs text-[#7A6860] gap-4 mt-8">
-                <div>© 2026 Heyvin Team. All Rights Reserved.</div>
+                <div>© {new Date().getFullYear()} Heyvin Team</div>
                 <div className="flex items-center gap-4">
                   <a
                     href="https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
@@ -1220,18 +903,17 @@ export default function App() {
                   </button>
 
                   <div className="space-y-4">
-                    <span className="badge badge-gold">🛡️ Private & Local</span>
+                    <span className="badge border border-amber-200/40 bg-black/15 text-amber-100">🛡️ Private & Local</span>
                     <h2 className="text-3xl sm:text-4xl font-serif font-black text-white tracking-tight leading-tight">
                       Every Study Block,
                       <br />
                       <span className="text-amber-200">
-                        Utterly Confidential.
+                        Kept on Your Side.
                       </span>
                     </h2>
                     <p className="text-sm text-yellow-50/95 leading-relaxed font-sans max-w-md font-medium">
-                      Everything stays in your browser — your logs, your
-                      journal, your patterns. Nothing leaves your device without
-                      your permission.
+                      Your logs, journal and patterns stay in this browser. Only
+                      the text you send to an AI feature leaves it.
                     </p>
                   </div>
 
@@ -1247,8 +929,8 @@ export default function App() {
 
                   <div className="space-y-3 pt-4 border-t border-red-800/30">
                     {[
-                      "Local encrypted storage",
-                      "No background data collection",
+                      "Everything you save stays in this browser",
+                      "No tracking and no account server",
                       "Instant stealth cover (StudySync)",
                     ].map((item) => (
                       <div
@@ -1265,7 +947,7 @@ export default function App() {
                 </div>
 
                 <div className="pt-8 text-xs text-rose-200 border-t border-red-800/20 mt-8 relative z-10 flex items-center justify-between">
-                  <span>Heyvin v2.8</span>
+                  <span>Heyvin prototype</span>
                   <a
                     href="https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
                     target="_blank"
@@ -1341,18 +1023,14 @@ export default function App() {
                       </span>
                       <h1 className="text-2xl sm:text-3xl font-serif font-black text-amber-950 tracking-tight">
                         {signUpStep === 1
-                          ? googleAuthUser
-                            ? "Credentials Connected"
-                            : "Create your account"
+                          ? "Create your account"
                           : signUpStep === 2
                             ? "Your home environment"
                             : "Set your goal"}
                       </h1>
                       <p className="text-xs text-[#4A3932] font-semibold leading-relaxed max-w-sm">
                         {signUpStep === 1
-                          ? googleAuthUser
-                            ? "Your identity is secure. Confirm your name below to continue."
-                            : "Create a private account or connect with Google."
+                          ? "Your account is kept in this browser. Nobody else gets a copy."
                           : signUpStep === 2
                             ? "Tell us about your living situation so we can personalise your experience."
                             : "Set your main goal so your score tracks what matters to you."}
@@ -1368,18 +1046,14 @@ export default function App() {
                             YOUR ACCESS CARD
                           </span>
                           <span className="text-xs font-serif font-bold tracking-tight block">
-                            {signupName.trim() ||
-                              googleAuthUser?.name ||
-                              "Anonymous Sister"}
+                            {signupName.trim() || "Your name"}
                           </span>
                           <span className="text-[11px] font-mono text-rose-200 block">
-                            {signupEmail.trim() ||
-                              googleAuthUser?.email ||
-                              "sandbox@heyvin.internal"}
+                            {signupEmail.trim() || "you@example.com"}
                           </span>
                         </div>
                         <div className="px-2 py-1 bg-red-950/40 border border-red-800/10 rounded-md text-[11px] font-mono font-bold uppercase text-[#E28E75]">
-                          {googleAuthUser ? "OAUTH" : "LOCAL"}
+                          LOCAL
                         </div>
                       </div>
                       <div className="grid grid-cols-3 gap-2 pt-3 mt-3 border-t border-white/10 relative z-10 text-[11px] font-sans">
@@ -1421,93 +1095,9 @@ export default function App() {
                 {/* STEP 1 */}
                 {authMode === "signup" && signUpStep === 1 && (
                   <div className="space-y-4">
-                    {!googleAuthUser && (
-                      <div className="space-y-3 pb-4 border-b border-orange-100/40">
-                        <button
-                          type="button"
-                          onClick={handleGoogleSignIn}
-                          disabled={oauthLoading}
-                          className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs text-gray-700 font-bold tracking-wide transition-all shadow-xs cursor-pointer disabled:opacity-55"
-                        >
-                          {oauthLoading ? (
-                            <AnimatedLoader size={24} color="#7C2D3E" />
-                          ) : (
-                            <svg
-                              className="w-4 h-4"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                            >
-                              <path
-                                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                                fill="#4285F4"
-                              />
-                              <path
-                                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                                fill="#34A853"
-                              />
-                              <path
-                                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                                fill="#FBBC05"
-                              />
-                              <path
-                                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                                fill="#EA4335"
-                              />
-                            </svg>
-                          )}
-                          <span>
-                            {oauthLoading
-                              ? "Connecting..."
-                              : "Continue with Google"}
-                          </span>
-                        </button>
-                        <p className="text-xs text-center text-gray-400 font-mono">
-                          Works with school or personal Google accounts.
-                        </p>
-
-                        <div className="bg-amber-50/70 border border-amber-100 p-3 rounded-xl space-y-2 text-center mt-2">
-                          <p className="text-xs text-amber-950 font-medium leading-relaxed">
-                            ⚠️ <strong>Google sign-in blocked?</strong> Use our
-                            offline local sign-up instead:
-                          </p>
-                          <button
-                            type="button"
-                            id="direct_sandbox_bypass_btn"
-                            onClick={() => {
-                              setSignupName("Sovereign Sister");
-                              setSignupEmail("sister.sovereign@gmail.com");
-                              setGoogleAuthUser({
-                                email: "sister.sovereign@gmail.com",
-                                name: "Sovereign Sister",
-                              });
-                              triggerSuccessToast(
-                                "Local demo account created! 🛡️",
-                              );
-                              setSignUpStep(2);
-                            }}
-                            className="px-3.5 py-1.5 rounded-lg bg-amber-900 border border-amber-950 text-xs uppercase font-extrabold tracking-wider text-white hover:bg-amber-950 transition-all cursor-pointer shadow-xs inline-block"
-                          >
-                            Use Offline Demo Account
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {googleAuthUser && (
-                      <div className="bg-emerald-50 border border-emerald-100 p-3 rounded-xl flex items-center justify-between">
-                        <div>
-                          <span className="text-xs font-bold text-emerald-800 uppercase block">
-                            Google Account Linked
-                          </span>
-                          <span className="text-xs font-semibold text-emerald-950 font-mono block">
-                            {signupEmail}
-                          </span>
-                        </div>
-                        <span className="p-1 bg-emerald-600 text-white rounded-full">
-                          <Check size={11} strokeWidth={3} />
-                        </span>
-                      </div>
-                    )}
+                    <button type="button" onClick={handleTryDemo} className="btn btn-secondary w-full">
+                      Just looking? Try the demo
+                    </button>
 
                     <div className="space-y-1">
                       <label className="label">First Name / Pseudonym</label>
@@ -1521,7 +1111,6 @@ export default function App() {
                       />
                     </div>
 
-                    {!googleAuthUser && (
                       <div className="space-y-4">
                         <div className="space-y-1">
                           <label className="label">Email Address</label>
@@ -1546,15 +1135,14 @@ export default function App() {
                           />
                         </div>
                       </div>
-                    )}
 
                     <div className="pt-3">
                       <button
                         type="button"
                         disabled={
                           !signupName.trim() ||
-                          (!googleAuthUser &&
-                            (!signupEmail.trim() || !signupPassword.trim()))
+                          !signupEmail.trim() ||
+                          !signupPassword.trim()
                         }
                         onClick={() => setSignUpStep(2)}
                         className="btn btn-primary w-full"
@@ -1756,19 +1344,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="p-4 bg-[#FAF7F2] border border-gray-200 rounded-xl space-y-2">
-                      <div className="flex justify-between items-center text-xs font-extrabold text-[#7C2D3E] uppercase tracking-wide">
-                        <span>🎯 Starting target</span>
-                        <span className="font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded">
-                          8 sessions / week
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-700 font-medium leading-normal">
-                        We pre-load 8 study-lock slots per week tailored around
-                        typical domestic patterns. Adjust anytime in settings.
-                      </p>
-                    </div>
-
                     <div className="pt-2 flex gap-2">
                       <button
                         type="button"
@@ -1782,20 +1357,6 @@ export default function App() {
                       </button>
                     </div>
 
-                    {googleAuthUser && (
-                      <div className="text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGoogleAuthUser(null);
-                            setSignUpStep(1);
-                          }}
-                          className="text-xs text-amber-800 hover:underline cursor-pointer"
-                        >
-                          Disconnect Google account
-                        </button>
-                      </div>
-                    )}
                   </form>
                 )}
 
@@ -1812,47 +1373,6 @@ export default function App() {
                       <p className="text-xs text-[#4A3932] font-semibold leading-relaxed max-w-sm">
                         Enter your email and password to access your dashboard.
                       </p>
-                    </div>
-
-                    <div className="space-y-3 pb-4 border-b border-orange-100/40">
-                      <button
-                        type="button"
-                        onClick={handleGoogleSignIn}
-                        disabled={oauthLoading}
-                        className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs text-gray-700 font-bold tracking-wide transition-all shadow-xs cursor-pointer disabled:opacity-55"
-                      >
-                        {oauthLoading ? (
-                          <AnimatedLoader size={24} color="#7C2D3E" />
-                        ) : (
-                          <svg
-                            className="w-4 h-4"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                          >
-                            <path
-                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                              fill="#4285F4"
-                            />
-                            <path
-                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                              fill="#34A853"
-                            />
-                            <path
-                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                              fill="#FBBC05"
-                            />
-                            <path
-                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                              fill="#EA4335"
-                            />
-                          </svg>
-                        )}
-                        <span>
-                          {oauthLoading
-                            ? "Connecting..."
-                            : "Sign in with Google"}
-                        </span>
-                      </button>
                     </div>
 
                     <form onSubmit={handleSignIn} className="space-y-4">
@@ -1881,17 +1401,12 @@ export default function App() {
                       <button
                         type="submit"
                         disabled={
-                          oauthLoading ||
                           !signinEmail.trim() ||
                           !signinPassword.trim()
                         }
                         className="btn btn-primary w-full"
                       >
-                        {oauthLoading ? (
-                          <AnimatedLoader size={24} color="white" />
-                        ) : (
-                          <Shield size={14} />
-                        )}
+                        <Shield size={14} />
                         <span>Sign In</span>
                       </button>
                     </form>
@@ -2058,7 +1573,7 @@ export default function App() {
                   {
                     id: "hotline",
                     icon: MessageSquare,
-                    label: "Sister Hotline",
+                    label: "AI Mentor",
                     stealth: "Support Desk",
                   },
                   {
@@ -2084,13 +1599,6 @@ export default function App() {
               </nav>
 
               <div className="space-y-1 pt-4 border-t border-gray-100">
-                <MagneticButton
-                  onClick={handleLoadDemoData}
-                  className="nav-item text-[var(--color-text-muted)] hover:text-amber-800 w-full"
-                >
-                  <Database size={15} />
-                  <span>Load Demo Data</span>
-                </MagneticButton>
                 <a
                   href="https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
                   target="_blank"
@@ -2213,7 +1721,7 @@ export default function App() {
                       {
                         id: "hotline",
                         icon: MessageSquare,
-                        label: "Sister Hotline",
+                        label: "AI Mentor",
                         stealth: "Support Desk",
                       },
                       {
@@ -2242,10 +1750,6 @@ export default function App() {
                   </nav>
 
                   <div className="space-y-1">
-                    <button onClick={handleLoadDemoData} className="nav-item">
-                      <Database size={15} />
-                      <span>Load Demo Data</span>
-                    </button>
                     <a
                       href="https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
                       target="_blank"
@@ -2274,6 +1778,7 @@ export default function App() {
 
             {/* Main content */}
             <main className="flex-1 min-h-screen pt-20 px-4 sm:px-8 pb-20 md:pb-8 overflow-y-auto">
+              <Suspense fallback={null}>
               {/* TODAY */}
               {activeTab === "today" && currentUser && (
                 <div
@@ -2319,28 +1824,17 @@ export default function App() {
                       pendingTasksCount={
                         tasks.filter((t) => !t.completed).length
                       }
-                      lastSovereigntyScore={
-                        db.calculateSovereigntyScore(currentUser.uid).score
+                      calmestTime={summarize(currentUser.uid).calmestTime}
+                      lastJournalMood={
+                        db
+                          .get<{ mood: string; created_at: string }>(currentUser.uid, "journal_entries")
+                          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.mood
                       }
-                      predictedSafeWindow="5:00 AM — 8:00 AM"
-                      lastJournalMood={(() => {
-                        const jrnl = db.get<any>(
-                          currentUser.uid,
-                          "journal_entries",
-                        );
-                        if (jrnl && jrnl.length > 0) {
-                          const sorted = [...jrnl].sort((a, b) =>
-                            b.created_at.localeCompare(a.created_at),
-                          );
-                          return sorted[0].mood;
-                        }
-                        return "Okay";
-                      })()}
                     />
                   </motion.div>
 
                   {/* Affirmation */}
-                  {!todayAffirmationDismissed && (
+                  {!todayAffirmationDismissed && !stealthActive && (
                     <motion.div
                       custom={2}
                       initial="hidden"
@@ -2410,7 +1904,7 @@ export default function App() {
                               Math.PI *
                               62 *
                               (1 -
-                                db.calculateSovereigntyScore(currentUser.uid)
+                                currentScore(currentUser.uid)
                                   .score /
                                   100)
                             }
@@ -2421,7 +1915,7 @@ export default function App() {
                         <div className="text-center">
                           <span className="text-[48px] font-serif font-bold text-[#C9983A] leading-none block">
                             {
-                              db.calculateSovereigntyScore(currentUser.uid)
+                              currentScore(currentUser.uid)
                                 .score
                             }
                           </span>
@@ -2429,7 +1923,7 @@ export default function App() {
                         </div>
                       </div>
                       <span className="text-xs font-serif font-bold text-[#7C2D3E] block">
-                        {stealthActive ? "On track" : "Holding ground"}
+                        {gradeFor(currentScore(currentUser.uid).score)[stealthActive ? "cover" : "name"]}
                       </span>
                     </motion.div>
 
@@ -2457,13 +1951,13 @@ export default function App() {
                       </div>
                       <div className="py-6 text-center">
                         <div className="font-serif text-5xl font-extrabold text-[#1A1414] leading-none">
-                          15.2{" "}
+                          {summarize(currentUser.uid, 7).hoursReclaimed.toFixed(1)}{" "}
                           <span className="text-sm font-sans font-extrabold text-[#7A6860] tracking-widest uppercase">
                             hrs
                           </span>
                         </div>
                         <p className="text-[11px] font-sans text-[#7A6860] mt-2 leading-relaxed">
-                          Protected from interruptions this week.
+                          Protected in the last 7 days, from your check-ins.
                         </p>
                       </div>
                       <div className="text-center border-t border-gray-100 pt-3">
@@ -2496,11 +1990,9 @@ export default function App() {
                         </span>
                       </div>
                       <div className="grid grid-cols-7 gap-1 max-w-[210px] mx-auto p-1.5 bg-[#FAF7F2] rounded-lg">
-                        {Array.from({ length: 28 }).map((_, i) => {
-                          const intensity = [
-                            3, 1, 0, 4, 2, 0, 1, 3, 2, 4, 1, 0, 2, 3, 0, 1, 4,
-                            2, 3, 1, 0, 2, 0, 1, 3, 4, 2, 1,
-                          ][i];
+                        {stressByDay(currentUser.uid, 28).map((day) => {
+                          // 0: no check-in, 1 to 4: how stressful the day was
+                          const intensity = day.stress === null ? 0 : Math.min(4, Math.floor(day.stress / 25) + 1);
                           let bg = "bg-gray-100";
                           if (intensity === 1)
                             bg = stealthActive
@@ -2518,15 +2010,15 @@ export default function App() {
                             bg = stealthActive ? "bg-blue-700" : "bg-[#7C2D3E]";
                           return (
                             <div
-                              key={i}
+                              key={day.date}
+                              title={`${day.date}: ${day.stress === null ? "no check-in" : `${day.stress}% stress`}`}
                               className={`w-3.5 h-3.5 rounded-sm ${bg} transition-all`}
                             />
                           );
                         })}
                       </div>
                       <p className="text-[11px] font-sans text-center text-gray-500">
-                        Weekend mornings show the highest friction. See the full
-                        map →
+                        Darker days were more stressful. See the full map →
                       </p>
                     </motion.div>
 
@@ -2540,38 +2032,35 @@ export default function App() {
                     >
                       <div className="flex justify-between items-center border-b border-gray-100 pb-2">
                         <span className="label text-[#7A6860]">
-                          BEST TIMES TODAY
+                          YOUR CALMEST TIMES
                         </span>
-                        <span className="badge badge-green">Optimal</span>
                       </div>
-                      <div className="space-y-2.5">
-                        <div className="p-3 rounded-lg bg-emerald-50/40 border border-emerald-100 flex items-center justify-between">
-                          <div>
-                            <strong className="text-xs text-emerald-950 block font-serif">
-                              5:00 AM — 8:00 AM
-                            </strong>
-                            <span className="text-[11px] text-emerald-700 block mt-0.5">
-                              Lowest interruption risk
-                            </span>
-                          </div>
-                          <span className="text-xs font-extrabold text-emerald-800 font-mono">
-                            100%
-                          </span>
+                      {calmestTimes(currentUser.uid).length === 0 ? (
+                        <p className="text-xs text-[#7A6860] leading-relaxed">
+                          Log five check-ins at different times of day, and the calmest ones show up here.
+                        </p>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {calmestTimes(currentUser.uid).slice(0, 2).map((part) => (
+                            <div
+                              key={part.name}
+                              className="p-3 rounded-lg bg-emerald-50/40 border border-emerald-100 flex items-center justify-between"
+                            >
+                              <div>
+                                <strong className="text-xs text-emerald-950 block font-serif">
+                                  {part.hours}
+                                </strong>
+                                <span className="text-[11px] text-emerald-800 block mt-0.5">
+                                  From {part.count} of your check-ins
+                                </span>
+                              </div>
+                              <span className="text-xs font-bold text-emerald-800">
+                                {part.stress}% stress
+                              </span>
+                            </div>
+                          ))}
                         </div>
-                        <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#EDE8E0] flex items-center justify-between">
-                          <div>
-                            <strong className="text-xs text-gray-800 block font-serif">
-                              7:00 PM — 9:00 PM
-                            </strong>
-                            <span className="text-[11px] text-[#7A6860] block mt-0.5">
-                              Moderate — some noise expected
-                            </span>
-                          </div>
-                          <span className="text-xs font-semibold text-[#7A6860] font-mono">
-                            60%
-                          </span>
-                        </div>
-                      </div>
+                      )}
                     </motion.div>
                   </div>
 
@@ -2628,65 +2117,6 @@ export default function App() {
                               </span>
                             </div>
                           ))}
-                      </div>
-                    )}
-                  </motion.div>
-
-                  {/* Tomorrow forecast */}
-                  <motion.div
-                    custom={8}
-                    initial="hidden"
-                    animate="visible"
-                    variants={cardVariants}
-                    onClick={() => setActiveTab("predict")}
-                    className="bg-white border border-[#EDE8E0] rounded-xl p-6 shadow-xs cursor-pointer hover:border-[#7C2D3E]/20 transition-all"
-                  >
-                    <div className="flex justify-between items-baseline mb-4">
-                      <h4 className="label text-[#7A6860]">
-                        {stealthActive
-                          ? "UPCOMING SCHEDULE"
-                          : "TOMORROW'S FORECAST"}
-                      </h4>
-                      <span className="badge badge-orange">Tomorrow</span>
-                    </div>
-
-                    {getLogsCount() < 5 ? (
-                      <div className="py-6 flex flex-col items-center justify-center text-center space-y-2">
-                        <Lock size={16} className="text-gray-300 mx-auto" />
-                        <p className="text-xs font-bold text-[#1A1414] font-serif">
-                          Forecast locked
-                        </p>
-                        <p className="text-[11px] text-[#7A6860] leading-relaxed max-w-sm">
-                          Log 5 check-ins to unlock your personalised forecast.{" "}
-                          {getLogsCount()}/5 done.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        <div className="h-4 bg-gray-100 rounded-full w-full overflow-hidden flex">
-                          {Array.from({ length: 24 }).map((_, i) => {
-                            let color = "bg-green-300";
-                            if (i >= 17 && i <= 21) color = "bg-red-400";
-                            else if (i >= 9 && i <= 12) color = "bg-yellow-300";
-                            return (
-                              <div
-                                key={i}
-                                className={`h-full flex-1 border-r border-white/20 ${color}`}
-                              />
-                            );
-                          })}
-                        </div>
-                        <div className="p-3 rounded-lg border border-green-50 text-green-800 bg-green-50/50 flex gap-2 text-xs">
-                          <Check
-                            size={14}
-                            className="flex-shrink-0 mt-0.5 text-green-600"
-                          />
-                          <p className="leading-relaxed text-[11px]">
-                            Best window tomorrow:{" "}
-                            <strong>5:00 AM — 8:00 AM</strong>. Lowest friction
-                            predicted during these hours.
-                          </p>
-                        </div>
                       </div>
                     )}
                   </motion.div>
@@ -3200,7 +2630,7 @@ export default function App() {
                   ) : (
                     <PremiumUnlockScreen
                       onUnlock={handleUnlockPremium}
-                      featureName="Sister Hotline"
+                      featureName="AI Mentor"
                     />
                   )}
                 </motion.div>
@@ -3217,6 +2647,7 @@ export default function App() {
                   stealthActive={stealthActive}
                 />
               )}
+              </Suspense>
             </main>
 
             {/* Mobile bottom nav */}

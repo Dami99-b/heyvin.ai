@@ -1,31 +1,57 @@
-import React, { useState, useRef, useEffect } from "react";
-import { 
-  Sparkles, Shield, Heart, HelpCircle, ChevronDown, ChevronUp, Check, 
-  Settings, Zap, AlertTriangle, MessageCircle, Compass, Smile, Flame,
-  Volume2, VolumeX, Play, Square, Award, AlertCircle, RefreshCw,
-  Youtube, Video, ExternalLink, BookOpen
+import { useState, useRef, useEffect } from "react";
+import {
+    Sparkles, Shield, HelpCircle, ChevronDown, ChevronUp, Check, Zap, MessageCircle, Compass, Flame,
+    Volume2, Play, Square, Award, RefreshCw,
+    Youtube, ExternalLink, BookOpen
 } from "lucide-react";
 
 export interface LandingInteractiveShowcaseProps {
   onSignUpClick?: () => void;
+  onTryDemo?: () => void;
 }
 
-export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractiveShowcaseProps) {
+const GUIDES = [
+  {
+    title: "Keep one study hour",
+    topic: "Time",
+    short: "Pick an hour when your home is usually quiet, and tell people about it before it starts.",
+    steps: [
+      "For a week, log when you are interrupted.",
+      "Choose the calmest hour, and tell your family about it the evening before.",
+      "Do the chores you can do before it, so there is less to ask for.",
+    ],
+    words: "I am studying from eight to ten. I will do the shopping at a quarter past ten.",
+  },
+  {
+    title: "Use the StudySync cover",
+    topic: "Privacy",
+    short: "One quick action makes the app look like a plain study planner.",
+    steps: [
+      "Click the logo three times quickly.",
+      "Check that the screen now says StudySync.",
+      "Click it three times again to come back.",
+    ],
+    words: "It hides the screen from a glance. It is not a lock, so sign out if you hand your phone to somebody.",
+  },
+  {
+    title: "Say no without a fight",
+    topic: "Family",
+    short: "A time works better than an argument. Say when you will do it, and then do it.",
+    steps: [
+      "Say what you are doing, in one sentence.",
+      "Say when you will be free.",
+      "Keep that promise, so people stop asking twice.",
+    ],
+    words: "I have an exam tomorrow. I can help after seven.",
+  },
+];
+
+export function LandingInteractiveShowcase({ onSignUpClick, onTryDemo }: LandingInteractiveShowcaseProps) {
   // Simulator State
   const [choreHours, setChoreHours] = useState<number>(3);
   const [interruptionLevel, setInterruptionLevel] = useState<number>(3); // 1-5
   const [academicIntensity, setAcademicIntensity] = useState<'Light' | 'Moderate' | 'Extreme'>('Moderate');
   const [studySpot, setStudySpot] = useState<'Shared table' | 'Bedroom' | 'Rooftop/Library'>('Bedroom');
-
-  // Interactive Shoutouts State
-  const [shoutouts, setShoutouts] = useState([
-    { id: 1, text: "Held my 2-hour morning block in Calabar today without apologizing! ✊", sister: "Calabar_Scholar", location: "Nigeria", supports: 15, supported: false },
-    { id: 2, text: "To whoever is studying in Delhi tonight with noisy relatives outside: you are not alone, hold on. 💜", sister: "Delhi_Co-Pilot", location: "India", supports: 34, supported: false },
-    { id: 3, text: "Code compiles successfully under candle light. Power cuts won't stop this degree. 🕯️", sister: "Lagos_Innovator", location: "Nigeria", supports: 29, supported: false },
-    { id: 4, text: "Passed my tech screen! Reclaiming those kitchen hours was worth the friction! 😭✨", sister: "CDMX_Sovereign", location: "Mexico", supports: 41, supported: false }
-  ]);
-  const [newShoutText, setNewShoutText] = useState("");
-  const [userLocation, setUserLocation] = useState("Nigeria");
 
   // Accordion State
   const [openFaq, setOpenFaq] = useState<number | null>(null);
@@ -33,7 +59,7 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
   // Boundary role play states
   const [activeScenario, setActiveScenario] = useState<number>(0);
   const [selectedResponse, setSelectedResponse] = useState<number | null>(null);
-  const [selectedVideoGuide, setSelectedVideoGuide] = useState<number>(0);
+  const [selectedGuide, setSelectedGuide] = useState(0);
 
   // Ambience Synth states
   const [selectedSound, setSelectedSound] = useState<string | null>(null);
@@ -310,52 +336,22 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
 
   const { studyHoursReclaimed, stressRating, strategy, colorTheme } = calculateMetrics();
 
-  // Handle Shout Support Toggle
-  const handleSupportShout = (id: number) => {
-    setShoutouts(prev => prev.map(sh => {
-      if (sh.id === id) {
-        return {
-          ...sh,
-          supports: sh.supported ? sh.supports - 1 : sh.supports + 1,
-          supported: !sh.supported
-        };
-      }
-      return sh;
-    }));
-  };
-
-  // Add Custom Shoutout
-  const handleAddShout = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newShoutText.trim()) return;
-
-    setShoutouts(prev => [
-      {
-        id: Date.now(),
-        text: newShoutText.trim(),
-        sister: `Sister_${Math.floor(Math.random() * 900 + 100)}`,
-        location: userLocation,
-        supports: 1,
-        supported: true
-      },
-      ...prev
-    ]);
-
-    setNewShoutText("");
-  };
-
   const faqs = [
     {
-      q: "Is my personal diary history seen by anyone on my local hosting server?",
-      a: "Absolutely not. All your tasks, diaries, checks, and plans reside inside secure local storage on your device. No personal data, logging, or tracking information is ever shared or sent to external servers."
+      q: "Who can read my journal?",
+      a: "Your journal, tasks and check-ins are kept in this browser, not on a Heyvin server. They are not encrypted, so somebody with access to this browser could find them. Text you send to an AI feature (journal reflections, the mentor, rehearsals and reports) goes to Google Gemini to write the answer."
     },
     {
-      q: "How does the 'Stealth Cover Switch / StudySync' work under pressure?",
-      a: "If uninvited house guests or family members suddenly walk in, triple-clicking the top Logo or hitting the quick hotkey instantly hides the entire tracker dashboard. It seamlessly renders an unassuming, static academic 'Syllabus and Course Material Portal' called StudySync. Your study hours and metrics remain completely invisible until you securely toggle it back."
+      q: "How does the StudySync cover work?",
+      a: "Click the logo three times quickly, and the whole app looks like a plain study planner. Do it again to go back. It hides the screen from a quick glance. It is not a lock, so sign out if you hand your phone to somebody."
     },
     {
-      q: "Can I connect and share boundaries with other girls safely?",
-      a: "Yes. Our Safe Circles interface allows you to connect peer study groups pseudonymously. You can send supportive study signals, coordinate work blocks, and trade daily focus victories without exposing your secure coordinates or raw email credentials."
+      q: "Can I use it with friends?",
+      a: "Not yet. Safe Circles needs a server to connect people, and this prototype keeps everything in your own browser. The demo account shows how it would look, with made-up people."
+    },
+    {
+      q: "Is it really free?",
+      a: "Yes. This is a prototype, so nothing is sold and no card is asked for."
     }
   ];
 
@@ -482,7 +478,7 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
                 <span className="text-2xl font-black text-[#7C2D3E] font-serif block">
                   {studyHoursReclaimed} hrs
                 </span>
-                <span className="text-[9.5px] font-semibold text-[#7A6860] leading-none block">study time left today</span>
+                <span className="text-[9.5px] font-semibold text-[#7A6860] leading-none block">study time you could have today</span>
               </div>
 
               <div className="space-y-1 bg-white p-3 rounded-xl border border-gray-100">
@@ -490,7 +486,7 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
                 <span className={`text-2xl font-black font-serif block ${stressRating > 65 ? "text-red-700" : stressRating > 45 ? "text-amber-600" : "text-emerald-700"}`}>
                   {stressRating}%
                 </span>
-                <span className="text-[9.5px] font-semibold text-[#7A6860] leading-none block">calculated fatigue index</span>
+                <span className="text-[9.5px] font-semibold text-[#7A6860] leading-none block">a rough guess from your answers, not a measurement</span>
               </div>
             </div>
 
@@ -671,10 +667,10 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
               Acoustic Isolation Sound Generator
             </h2>
             <p className="text-xs text-[#7A6860] leading-relaxed">
-              Family household ambient chatter and unexpected street noise can compromise study efficiency. Heyvin incorporates a local focus wave acoustic synthesizer. Synthesize customizable soft drones to envelop your immediate workspace directly.
+              A steady sound in your headphones covers voices and street noise while you study.
             </p>
             <p className="text-[10.5px] font-mono text-gray-400">
-              *Synthesized securely inside your hardware cache using the local browser Web Audio synthesizer node. No network downloads or background media trackers.
+              The sound is made by your browser. Nothing is downloaded.
             </p>
           </div>
 
@@ -696,9 +692,9 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
               <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Choose Synthesizer Beat:</label>
               <div className="space-y-1.5">
                 {[
-                  { name: "Peaceful Waves", desc: "Harmonic modulation emulating gentle water tides for creative writing" },
-                  { name: "Deep Focus Drone", desc: "Rich brownian acoustic base blocks for math and complex algorithms" },
-                  { name: "Binaural Study Beat", desc: "Theta binaural study notes to encourage fast information intake" }
+                  { name: "Peaceful Waves", desc: "Slow waves that rise and fall" },
+                  { name: "Deep Focus Drone", desc: "A steady low hum that covers voices" },
+                  { name: "Binaural Study Beat", desc: "A slightly different tone in each ear. Use headphones" }
                 ].map((snd) => {
                   const isPlaying = selectedSound === snd.name;
                   return (
@@ -746,321 +742,62 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
         </div>
       </section>
 
-      {/* 4. SISTERHOOD SHOUTBOX (HIGHLY INTERACTIVE COMPONENT) */}
-      <section className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-        
-        {/* Left column description */}
-        <div className="md:col-span-5 space-y-4">
-          <span className="text-[10px] uppercase font-bold tracking-widest text-[#7C2D3E] bg-rose-50 px-2.5 py-1 rounded-full">
-            Sisterhood Network
-          </span>
-          <h2 className="text-xl sm:text-2xl font-serif font-bold text-[#1A1414] leading-snug">
-            Sisterhood Support Shoutbox
-          </h2>
-          <p className="text-xs text-[#7A6860] leading-relaxed">
-            A pseudonymous, real-time supportive message board where girls can share victories, express technical solidarity, or leave brief daily reminders of boundaries.
-          </p>
-          <div className="p-4 bg-[#FAF7F2] border border-[#EDE8E0] rounded-xl text-xs text-[#7A6860] leading-normal font-serif italic">
-            "We build the software that grants us wings, but we guard our clocks collectively."
-          </div>
-        </div>
-
-        {/* Right column interactive list & submit */}
-        <div className="md:col-span-7 bg-white border border-[#EDE8E0] rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-          
-          <form onSubmit={handleAddShout} className="flex gap-2">
-            <div className="flex-1 space-y-1">
-              <input
-                type="text"
-                required
-                maxLength={80}
-                placeholder="Share a mini-victory or helpful thought (e.g. studied 3hrs)..."
-                value={newShoutText}
-                onChange={(e) => setNewShoutText(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs text-gray-800 placeholder-gray-400 focus:outline-none"
-              />
-            </div>
-            <select
-              value={userLocation}
-              onChange={(e) => setUserLocation(e.target.value)}
-              className="px-2 border border-gray-200 rounded-xl text-xs text-gray-700 bg-white focus:outline-none"
-            >
-              <option value="Nigeria">Nigeria</option>
-              <option value="India">India</option>
-              <option value="Mexico">Mexico</option>
-              <option value="Other">Other</option>
-            </select>
-            <button
-              type="submit"
-              className="py-2 px-4 rounded-xl text-xs font-bold text-white bg-[#7C2D3E] cursor-pointer hover:bg-[#60202e] transition-all hover:shadow-xs shrink-0"
-            >
-              Post
-            </button>
-          </form>
-
-          {/* Shoutouts Stream */}
-          <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
-            {shoutouts.map((sh) => (
-              <div 
-                key={sh.id}
-                className="p-3.5 rounded-xl border border-gray-100 hover:border-gray-200 transition-all flex items-start justify-between bg-white gap-3 group"
-              >
-                <div className="space-y-1 flex-1">
-                  <p className="text-xs text-gray-800 font-sans leading-relaxed">
-                    "{sh.text}"
-                  </p>
-                  <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
-                    <span className="font-bold text-[#7C2D3E]">{sh.sister}</span>
-                    <span>·</span>
-                    <span className="uppercase font-semibold text-[8.5px]">{sh.location}</span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleSupportShout(sh.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
-                    sh.supported 
-                      ? "bg-rose-50 text-rose-700 border-rose-100 font-extrabold" 
-                      : "bg-white text-gray-400 border-gray-150 hover:bg-rose-50 hover:text-[#7C2D3E] hover:border-rose-100"
-                  }`}
-                >
-                  <Heart size={9} fill={sh.supported ? "#B91C1C" : "none"} className={sh.supported ? "scale-110" : ""} />
-                  <span>{sh.supports} Support</span>
-                </button>
-              </div>
-            ))}
-          </div>
-
-        </div>
-      </section>
-
-      {/* 5. SOVEREIGN VIDEO MASTERCLASSES & STUDY GUIDES (YOUTUBE INTEGRATION) */}
+      {/* 4. SHORT GUIDES */}
       <section className="space-y-6">
         <div className="text-center space-y-3">
-          <span className="text-[10px] uppercase font-bold tracking-widest text-red-700 bg-red-50 px-2.5 py-1 rounded-full inline-flex items-center gap-1">
-            <Youtube size={11} className="text-red-600" /> Heyvin Video Masterclasses
+          <span className="text-[11px] uppercase font-bold tracking-widest text-[#7C2D3E] bg-rose-50 px-2.5 py-1 rounded-full inline-flex items-center gap-1">
+            <BookOpen size={11} /> Short guides
           </span>
-          <h2 className="text-2xl sm:text-3xl font-serif font-black text-amber-950 uppercase tracking-tight">
-            Sovereign Study Handbook & Video Guides
+          <h2 className="text-2xl sm:text-3xl font-serif font-black text-amber-950 tracking-tight">
+            Three ways to protect your study time
           </h2>
-          <p className="text-xs sm:text-sm text-[#7A6860] max-w-xl mx-auto leading-relaxed">
-            Short, highly specialized tactical lessons to help you master time-blocking, configure stealth security codes, and protect your studies against unexpected interruptions.
-          </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-4">
-          
-          {/* Video List Column */}
           <div className="lg:col-span-5 space-y-3.5">
-            {[
-              {
-                id: 0,
-                title: "Tactical Time-Blocking & Guarding Study Slots",
-                duration: "12:15 Min",
-                category: "Time Sovereignty",
-                desc: "Map out non-negotiable morning windows before household chores summon you.",
-                youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
-              },
-              {
-                id: 1,
-                title: "StudySync Config: Active Double-Stealth Interface",
-                duration: "08:45 Min",
-                category: "Privacy & Protection",
-                desc: "Configure the active syllabus cover switch to look like a standard university portal.",
-                youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
-              },
-              {
-                id: 2,
-                title: "Domestic Boundary Diplomacy & Home Pacing Rules",
-                duration: "15:20 Min",
-                category: "Friction Auditing",
-                desc: "Unpack script formulas to gracefully negotiate quiet focus blocks inside crowded homes.",
-                youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
-              }
-            ].map((video) => {
-              const isActive = selectedVideoGuide === video.id;
-              return (
-                <div
-                  key={video.id}
-                  onClick={() => setSelectedVideoGuide(video.id)}
-                  className={`p-4 rounded-xl border text-left cursor-pointer transition-all ${
-                    isActive 
-                      ? "border-[#7C2D3E] bg-[#FAF7F2] shadow-sm ring-1 ring-[#7C2D3E]/20" 
-                      : "border-gray-205 bg-white hover:border-gray-300 hover:shadow-xs"
-                  }`}
-                >
-                  <div className="flex justify-between items-center text-[9px] font-bold font-mono text-gray-400 uppercase tracking-widest mb-1.5">
-                    <span className={isActive ? "text-[#7C2D3E]" : "text-gray-400"}>{video.category}</span>
-                    <span className="bg-orange-50 text-[#7C2D3E] px-1.5 py-0.5 rounded flex items-center gap-0.5">
-                      <Play size={8} fill="#7C2D3E" className="text-[#7C2D3E]" /> {video.duration}
-                    </span>
-                  </div>
-                  <h3 className="font-serif font-bold text-xs sm:text-sm text-gray-950 mb-1 leading-snug">
-                    {video.title}
-                  </h3>
-                  <p className="text-[11px] text-[#7A6860] leading-normal font-sans">
-                    {video.desc}
-                  </p>
-                  <div className="pt-2 mt-2 border-t border-gray-100 flex items-center justify-between text-[10px] font-semibold text-[#7C2D3E]">
-                    <span>View Lesson Guide Summary</span>
-                    <a
-                      href={video.youtubeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 hover:underline text-red-600"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Youtube size={11} /> Watch on YouTube
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Quick Channel Link Button */}
+            {GUIDES.map((guide, index) => (
+              <button
+                key={guide.title}
+                type="button"
+                aria-pressed={selectedGuide === index}
+                onClick={() => setSelectedGuide(index)}
+                className={`w-full p-4 rounded-xl border text-left cursor-pointer transition-all ${
+                  selectedGuide === index
+                    ? "border-[#7C2D3E] bg-[#FAF7F2] shadow-sm ring-1 ring-[#7C2D3E]/20"
+                    : "border-gray-200 bg-white hover:border-gray-300 hover:shadow-xs"
+                }`}
+              >
+                <span className="text-[11px] font-bold text-[#7C2D3E] block">{guide.topic}</span>
+                <span className="font-serif font-bold text-sm text-gray-950 block mt-1">{guide.title}</span>
+                <span className="text-xs text-[#7A6860] leading-normal block mt-1">{guide.short}</span>
+              </button>
+            ))}
             <a
               href="https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS"
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-200 bg-red-50/30 hover:bg-red-50 text-xs text-red-700 font-bold font-sans transition-all text-center cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-red-200 bg-red-50/30 hover:bg-red-50 text-xs text-red-700 font-bold transition-all"
             >
-              <Youtube size={14} className="text-red-600 animate-pulse" />
-              <span>Explore Heyvin Official Video Channel</span>
-              <ExternalLink size={12} />
+              <Youtube size={14} className="text-red-600" /> Heyvin on YouTube <ExternalLink size={12} />
             </a>
           </div>
 
-          {/* Interactive Lesson Video Player Mockup / Content Panel */}
-          <div className="lg:col-span-7 bg-white border border-[#EDE8E0] rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
-            {(() => {
-              const activeVideo = [
-                {
-                  id: 0,
-                  title: "Tactical Time-Blocking & Guarding Study Slots",
-                  duration: "12:15 Min",
-                  category: "Time Sovereignty",
-                  summary: "In this session, we map out non-negotiable morning study windows before your household summons you for spontaneous chores or tasks. Unpack real steps to block 2 uninterrupted hours every morning to advance your technology courses.",
-                  youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS",
-                  bgGradient: "from-amber-950 to-[#60202e]",
-                  steps: [
-                    "Perform a daily chore load audit to establish a predictable baseline schedule.",
-                    "Define a strict study window (e.g., 8:00 AM - 10:00 AM) and pre-empt relatives before starting.",
-                    "Lock focus waves internally to block street noise and background conversations."
-                  ],
-                  blueprint: "Boundary Script: 'I have dedicated this 2-hour window specifically for my mock exams. I will cheerfully handle all shopping chores at exactly 10:15 AM without fail.'"
-                },
-                {
-                  id: 1,
-                  title: "StudySync Config: Active Double-Stealth Interface",
-                  duration: "08:45 Min",
-                  category: "Privacy & Protection",
-                  summary: "Suddenly interrupted? Learn how to configure active academic syllabus covers inside your Heyvin personal hub. Hitting the discrete stealth switch instantly swaps your stats with a boring course table.",
-                  youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS",
-                  bgGradient: "from-[#60202e] to-[#7C2D3E]",
-                  steps: [
-                    "Access your workspace settings and select generic course templates (Chemistry, Commerce).",
-                    "Configure your instant stealth key mapping or triple-click the top header logo.",
-                    "Practice smooth transitions to shield your professional career preparation pages with confidence."
-                  ],
-                  blueprint: "Tactical Check: 'Practice hitting the stealth-mode toggle when guests arrive. It loads a fully-interactive syllabus structure with simulated calendars.'"
-                },
-                {
-                  id: 2,
-                  title: "Domestic Boundary Diplomacy & Home Pacing Rules",
-                  duration: "15:20 Min",
-                  category: "Friction Auditing",
-                  summary: "A masterclass on high-agency diplomacy tricks. How to negotiate healthy temporal space with your parents, siblings, or in-laws in Lagos, Delhi, or CDMX without initiating domestic friction.",
-                  youtubeUrl: "https://youtube.com/@heyvinaiteam?si=lI8AsHrtGB1Ow9WS",
-                  bgGradient: "from-[#1A1414] to-amber-950",
-                  steps: [
-                    "Proactively complete default kitchen or home tasks ahead of time to maintain zero grounds of complaint.",
-                    "Maintain supreme professional poise regarding your tech mock reviews and interviews.",
-                    "Audit your household boundary leaks within the local metrics database to log progress patterns."
-                  ],
-                  blueprint: "Diplomatic Blueprint: 'Work with your sibling or peer early. Trade cooking schedules to safeguard live webinar slots. Clear communication is the currency of autonomy.'"
-                }
-              ][selectedVideoGuide];
-
-              return (
-                <div className="space-y-4 animate-fadeIn font-sans">
-                  {/* Visual Video Thumbnail Playback Area */}
-                  <div className={`w-full relative h-48 sm:h-56 rounded-2xl bg-gradient-to-br ${activeVideo.bgGradient} flex flex-col justify-between p-5 text-white overflow-hidden shadow-xs border border-amber-900/10`}>
-                    <div className="absolute top-0 right-0 p-8 opacity-10 font-black text-6xl select-none font-serif leading-none block">
-                      HEYVIN
-                    </div>
-                    <span className="p-1.5 px-3 bg-white/10 backdrop-blur-md rounded-full text-[9px] font-bold tracking-widest uppercase self-start border border-white/5 font-mono">
-                      {activeVideo.category} Masterclass
-                    </span>
-
-                    <a
-                      href={activeVideo.youtubeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="absolute inset-0 flex items-center justify-center group cursor-pointer"
-                    >
-                      <div className="w-14 h-14 bg-red-600 rounded-full flex items-center justify-center border-2 border-white/90 shadow-lg group-hover:scale-110 transition-transform duration-350">
-                        <Play size={20} fill="white" strokeWidth={0} className="ml-1 text-white" />
-                      </div>
-                    </a>
-
-                    <div className="flex justify-between items-end">
-                      <div className="space-y-0.5">
-                        <span className="text-white text-xs block font-mono">Active Lesson Video Overview</span>
-                        <h4 className="text-sm font-serif font-bold text-orange-50 leading-tight">
-                          {activeVideo.title}
-                        </h4>
-                      </div>
-                      <span className="text-[10px] font-bold text-rose-200 block font-mono">
-                        DURATION: {activeVideo.duration}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Summary Notes */}
-                  <div className="space-y-1.5 text-xs">
-                    <span className="font-bold text-amber-950 font-serif flex items-center gap-1.5">
-                      <BookOpen size={13} className="text-[#7C2D3E]" /> Lesson Lesson Target Summary
-                    </span>
-                    <p className="text-[#7A6860] leading-relaxed font-sans font-normal">
-                      {activeVideo.summary}
-                    </p>
-                  </div>
-
-                  {/* Operational Steps */}
-                  <div className="space-y-2 bg-[#FAF7F2] p-4 rounded-xl border border-orange-100/30">
-                    <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#7C2D3E] block font-mono">Core Execution Protocol Code:</span>
-                    <ul className="space-y-1.5">
-                      {activeVideo.steps.map((step, index) => (
-                        <li key={index} className="flex gap-2 text-xs font-medium text-gray-700">
-                          <span className="w-4 h-4 bg-white border border-orange-150 rounded-full flex items-center justify-center text-[9px] font-bold font-mono text-[#7C2D3E] shrink-0">{index + 1}</span>
-                          <span className="flex-1 font-sans">{step}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  {/* Blueprint Script Box */}
-                  <div className="bg-[#FAF7F2]/40 border border-orange-50 p-3.5 rounded-xl text-[11px] leading-relaxed font-serif text-amber-950 italic">
-                    "{activeVideo.blueprint}"
-                  </div>
-
-                  {/* CTA To YouTube */}
-                  <div className="pt-2 text-center">
-                    <a
-                      href={activeVideo.youtubeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs text-red-600 font-bold hover:underline"
-                    >
-                      <Youtube size={14} /> Practical application session is on YouTube. Follow video description details →
-                    </a>
-                  </div>
-                </div>
-              );
-            })()}
+          <div className="lg:col-span-7 bg-white border border-[#EDE8E0] rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+            <h3 className="text-lg font-serif font-bold text-amber-950">{GUIDES[selectedGuide].title}</h3>
+            <ol className="space-y-2 bg-[#FAF7F2] p-4 rounded-xl border border-orange-100/30">
+              {GUIDES[selectedGuide].steps.map((step, index) => (
+                <li key={step} className="flex gap-2 text-sm text-gray-700">
+                  <span className="w-5 h-5 bg-white border border-orange-100 rounded-full flex items-center justify-center text-[11px] font-bold text-[#7C2D3E] shrink-0">
+                    {index + 1}
+                  </span>
+                  {step}
+                </li>
+              ))}
+            </ol>
+            <p className="bg-[#FAF7F2]/40 border border-orange-50 p-3.5 rounded-xl text-sm leading-relaxed font-serif text-amber-950">
+              {GUIDES[selectedGuide].words}
+            </p>
           </div>
-
         </div>
       </section>
 
@@ -1173,22 +910,22 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
         
         <div className="md:col-span-2 space-y-4">
           <div className="flex items-center gap-1.5 text-xs text-[#7C2D3E] font-bold font-serif italic">
-            <Shield size={14} /> Local Isolation Audit
+            <Shield size={14} /> Where your data is
           </div>
           <h3 className="text-xl font-serif font-black text-gray-900 leading-tight">
-            Absolutely Private. Locally Sovereign.
+            Kept in your browser, not on our server
           </h3>
-          <p className="text-xs text-[#7A6860] leading-relaxed max-w-xl">
-            We operate with absolute user privacy. No information about your career planning, check-ins, diary records, or homework logs ever leaves your browser or physical device.
+          <p className="text-sm text-[#7A6860] leading-relaxed max-w-xl">
+            Tasks, check-ins and journal entries stay in the browser you use. Only the text you send to an AI feature leaves it, and that goes to Google Gemini to write the answer.
           </p>
         </div>
 
         <div className="space-y-2 bg-white/70 border border-orange-100/35 p-4 rounded-xl">
           {[
-            "Secure local storage inside your browser",
-            "Discreet double stealth-switch interface",
-            "No data uploaded to external servers",
-            "Zero browser history tracking"
+            "No account server",
+            "Quick cover screen (StudySync)",
+            "No ads and no tracking",
+            "Delete everything with one button"
           ].map((check, idx) => (
             <div key={idx} className="flex items-center gap-2 text-xs font-semibold text-gray-700 font-sans">
               <span className="p-0.5 bg-emerald-50 text-emerald-800 rounded-md">
@@ -1204,7 +941,7 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
       {/* 6. FREQUENTLY ASKED TRUST ACCORDIONS */}
       <section className="space-y-6">
         <h2 className="text-xl sm:text-2xl font-serif font-bold text-[#1A1414] text-center">
-          Trust & Sovereignty Clarifications
+          Questions
         </h2>
 
         <div className="max-w-3xl mx-auto space-y-3">
@@ -1248,13 +985,13 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
         
         <div className="space-y-3 relative z-10 max-w-2xl mx-auto">
           <span className="text-[10px] uppercase font-bold tracking-widest text-[#40121a] bg-amber-300 border border-amber-500/40 px-3.5 py-1.5 rounded-full inline-block font-sans">
-            100% Free & Device-Isolated
+            Free prototype
           </span>
           <h2 className="text-3xl sm:text-4xl font-serif font-black text-amber-50 leading-tight drop-shadow-md">
             Ready to claim complete study authority?
           </h2>
           <p className="text-xs sm:text-sm text-pink-100 font-sans font-bold leading-relaxed max-w-lg mx-auto">
-            Create your local pseudonym profile under 30 seconds. Sync with secure Google OAuth calendars without exposing a single pixel of your personal life.
+            Create an account in this browser with any name you like, or look around with the demo first.
           </p>
         </div>
 
@@ -1264,22 +1001,17 @@ export function LandingInteractiveShowcase({ onSignUpClick }: LandingInteractive
             onClick={onSignUpClick}
             className="w-full sm:w-auto px-8 py-3.5 rounded-xl text-xs uppercase font-extrabold tracking-wider bg-white text-[#7C2D3E] hover:bg-rose-100 hover:scale-[1.02] transition-all cursor-pointer shadow-xl active:scale-95 flex items-center justify-center gap-2 border-2 border-amber-200"
           >
-            <span>Create Your Safe Space Instantly</span>
+            <span>Create an account</span>
             <Sparkles size={14} className="text-[#7C2D3E]" />
           </button>
-          
           <button
             type="button"
-            onClick={onSignUpClick}
-            className="w-full sm:w-auto px-6 py-3.5 rounded-xl text-xs uppercase font-extrabold tracking-wider bg-[#541a24] hover:bg-[#6b222e] border-2 border-white/20 text-orange-100 hover:scale-[1.02] transition-all cursor-pointer shadow-md flex items-center justify-center gap-2"
+            onClick={onTryDemo}
+            className="w-full sm:w-auto px-6 py-3.5 rounded-xl text-xs uppercase font-extrabold tracking-wider bg-[#541a24] hover:bg-[#6b222e] border-2 border-white/20 text-orange-100 transition-all cursor-pointer shadow-md flex items-center justify-center"
           >
-            <span>Sign-On with Google</span>
+            Try the demo
           </button>
         </div>
-        
-        <p className="text-[11px] text-rose-350 font-mono tracking-wide relative z-10 pt-2 font-bold">
-          🛡️ No credit cards. No server-side file storing. 100% confidentiality guaranteed.
-        </p>
       </section>
 
     </div>

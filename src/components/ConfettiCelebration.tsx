@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { Sparkles, Award, Shield, CheckCircle2, ArrowRight } from "lucide-react";
 
 interface ConfettiCelebrationProps {
@@ -145,7 +145,7 @@ export default function ConfettiCelebration({ onClose, stealthActive }: Confetti
             {stealthActive ? "Syllabus Targets Met" : "Ground Held Successfully"}
           </span>
           <h2 className="text-2xl font-bold font-serif text-[#1A1414] leading-snug">
-            {stealthActive ? "Study Checkpoints Clear!" : "Sovereignty Fully Secured!"}
+            {stealthActive ? "Study Checkpoints Clear!" : "All done!"}
           </h2>
           <p className="text-sm text-gray-600 leading-relaxed max-w-sm mx-auto">
             {stealthActive ? (

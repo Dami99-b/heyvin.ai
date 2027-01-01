@@ -1,17 +1,10 @@
 import React, { useRef, useState } from "react";
-import { motion } from "motion/react";
+import { motion, type HTMLMotionProps } from "motion/react";
 
-interface MagneticButtonProps {
-  children: React.ReactNode;
-  className?: string;
-  onClick?: () => void;
-}
+/** A normal button (type, disabled, aria-* and so on all work) that leans toward the pointer. */
+type MagneticButtonProps = Omit<HTMLMotionProps<"button">, "ref" | "animate" | "transition" | "onMouseMove" | "onMouseLeave">;
 
-export const MagneticButton: React.FC<MagneticButtonProps> = ({
-  children,
-  className = "",
-  onClick,
-}) => {
+export const MagneticButton: React.FC<MagneticButtonProps> = ({ children, type = "button", ...props }) => {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
 
@@ -34,11 +27,11 @@ export const MagneticButton: React.FC<MagneticButtonProps> = ({
 
   return (
     <motion.button
+      {...props}
+      type={type}
       ref={buttonRef}
-      className={className}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      onClick={onClick}
       animate={{
         x: position.x,
         y: position.y,

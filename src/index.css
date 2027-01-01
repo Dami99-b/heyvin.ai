@@ -14,11 +14,6 @@ html, body {
   padding: 0;
 }
 
-* {
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
 /* Fix for any element that might cause overflow */
 #root {
   max-width: 100vw;
@@ -29,11 +24,6 @@ html, body {
 canvas {
   max-width: 100vw !important;
   max-height: 100vh !important;
-}
-
-/* Add to index.css temporarily to see what's overflowing */
-* {
-  /* outline: 1px solid rgba(255,0,0,0.1); */
 }
 
 /* ── 1. DESIGN TOKENS ─────────────────────────────────────── */
@@ -512,6 +502,7 @@ canvas {
   }
   
   .nav-item--active:hover {
+    color: #FDFAF7;
     transform: translateX(0);
     background: var(--gradient-warm);
   }

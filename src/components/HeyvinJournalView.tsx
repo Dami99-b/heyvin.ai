@@ -1,7 +1,9 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { db } from "../lib/supabase";
-import { motion } from "motion/react";
-import { Search, PenTool, BookOpen, AlertCircle, FileText, Calendar, Sparkles, Loader2 } from "lucide-react";
+import { db } from "../lib/storage";
+import { dayOf } from "../lib/dates";
+import { askServer, type Source } from "../lib/api";
+import { WrittenBy } from "./WrittenBy";
+import { Search, PenTool, BookOpen, AlertCircle, Calendar, Sparkles, Loader2 } from "lucide-react";
 
 interface JournalEntry {
   id: string;
@@ -11,6 +13,7 @@ interface JournalEntry {
   ai_reflection: string;
   created_at: string;
   entry_date: string;
+  source?: Source; // who wrote the reflection
 }
 
 interface HeyvinJournalViewProps {
@@ -52,49 +55,26 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
 
     try {
       let resolvedMood: JournalEntry["mood"] = "Okay";
-      let resolvedReflection = "Heyvin is holding secure space for your thoughts. You are taking brave steps today.";
-
+      let resolvedReflection = "Your entry is saved. The AI could not be reached, so there is no reflection this time.";
+      let source: Source | undefined;
       try {
-        const response = await fetch("/api/analyze-journal", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: content })
-        });
-
-        if (response.ok) {
-          const resData = await response.json();
-          resolvedMood = resData.mood || "Okay";
-          resolvedReflection = resData.ai_reflection || "Heyvin is holding secure space for your thoughts.";
-        } else {
-          console.warn("Backend journal response not ok, applying dynamic client-side sentiment analysis...");
-          throw new Error("Response was not OK");
-        }
-      } catch (innerError) {
-        console.warn("API journal analysis failed, falling back to local analysis:", innerError);
-        const lowerText = content.toLowerCase();
-        if (lowerText.includes("exhausted") || lowerText.includes("cry") || lowerText.includes("scream") || lowerText.includes("can't handle") || lowerText.includes("overwhelmed") || lowerText.includes("too much") || lowerText.includes("frustrated")) {
-          resolvedMood = "Overwhelmed";
-          resolvedReflection = "That sounds incredibly stressful, and it is completely understandable that you are feeling swamped right now. Remember that taking even a brief three-minute breathing pause is a powerful way to reclaim your immediate head space.";
-        } else if (lowerText.includes("heavy") || lowerText.includes("sad") || lowerText.includes("chores") || lowerText.includes("stuck") || lowerText.includes("tired") || lowerText.includes("burden")) {
-          resolvedMood = "Heavy";
-          resolvedReflection = "There is deep weight in balancing academic dreams with heavy household demands, and your feelings are entirely valid. You are taking brave steps, and tomorrow brings another opportunity to carve out your protected study pocket.";
-        } else if (lowerText.includes("proud") || lowerText.includes("strong") || lowerText.includes("conquer") || lowerText.includes("won") || lowerText.includes("resolved") || lowerText.includes("achieve")) {
-          resolvedMood = "Strong";
-          resolvedReflection = "Your resolve and mental clarity are absolute fire today! Continue riding this wave of high sovereignty, and protect those goals as fiercely as you did today.";
-        } else if (lowerText.includes("calm") || lowerText.includes("peace") || lowerText.includes("chill") || lowerText.includes("quiet") || lowerText.includes("focus")) {
-          resolvedMood = "Calm";
-          resolvedReflection = "I am so glad you have stepped into this peaceful frequency today. Cherish these calm moments; they are a beautiful testament to the physical and mental boundaries you are successfully establishing.";
-        }
+        const data = await askServer<{ mood: JournalEntry["mood"]; ai_reflection: string }>("analyze-journal", { content });
+        resolvedMood = data.mood;
+        resolvedReflection = data.ai_reflection;
+        source = data.source;
+      } catch (error) {
+        console.warn("No reflection for this entry:", error);
       }
-      
+
       const newEntry: JournalEntry = {
         id: Math.random().toString(36).substring(2, 11),
         user_id: userId,
         content: content,
         mood: resolvedMood,
         ai_reflection: resolvedReflection,
+        source,
         created_at: new Date().toISOString(),
-        entry_date: new Date().toISOString().split("T")[0]
+        entry_date: dayOf(new Date())
       };
 
       // save
@@ -111,7 +91,7 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
       setContent("");
     } catch (error) {
       console.error("Journal analysis error:", error);
-      setErrorMsg("Failed to analyze memory securely, please try again.");
+      setErrorMsg("The entry could not be saved. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -160,7 +140,7 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
           {stealthActive ? "Daily Practice Reflector" : "Heyvin Journal"}
         </h1>
         <p className="text-xs font-sans text-[#7A6860] mt-1 uppercase tracking-wider font-semibold">
-          {stealthActive ? "Offload clinical training fatigue & track wellness indicators" : "Encrypted offloading and active mental validation companions"}
+          {stealthActive ? "Notes on how the study day went" : "Write what is on your mind, and get a short reflection back"}
         </p>
       </div>
 
@@ -216,7 +196,7 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
               {isSaving ? (
                 <>
                   <Loader2 size={14} className="animate-spin" />
-                  <span>Analyzing & Encrypting...</span>
+                  <span>Saving and reading...</span>
                 </>
               ) : (
                 <span>Save Entry & Process Mood</span>
@@ -267,8 +247,9 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
                   <span>{stealthActive ? "StudySync Feedback" : "Heyvin Heard You"}</span>
                 </div>
                 <p className="font-serif italic text-xs leading-relaxed text-amber-950/90 text-[#1A1414]">
-                  "{activeEntry.ai_reflection}"
+                  {activeEntry.ai_reflection}
                 </p>
+                <WrittenBy source={activeEntry.source} className="mt-2" />
               </div>
             </div>
           ) : (
@@ -330,7 +311,7 @@ export function HeyvinJournalView({ userId, stealthActive }: HeyvinJournalViewPr
       {/* Security Privacy Notice */}
       <div className="p-4 border border-[#EDE8E0] rounded-xl bg-white text-center shadow-xs">
         <p className="text-[11px] font-sans text-gray-400">
-          🔒 <strong>Confidentiality Assurance</strong>: Your journal is fully encrypted and stored locally. AI only reads entries to tag your mood and generate support streams — never shares or retains metadata externally.
+          🔒 <strong>Where this goes</strong>: your journal is kept in this browser and nowhere else. When you save an entry, its text is sent once to Google Gemini to write the reflection. It is not encrypted, so sign out on a shared computer.
         </p>
       </div>
 

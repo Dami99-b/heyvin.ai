@@ -22,18 +22,6 @@ export interface CheckIn {
   created_at: string;
 }
 
-export interface SovereigntyScore {
-  id: string;
-  user_id: string;
-  week_start: string; // YYYY-MM-DD
-  score: number; // 0-100
-  consistency: number; // component score (e.g., 0-25)
-  protection: number; // component score (e.g., 0-30)
-  resilience: number; // component score (e.g., 0-25)
-  growth: number; // component score (e.g., 0-20)
-  created_at: string;
-}
-
 export interface WeeklyReport {
   id: string;
   user_id: string;
@@ -42,6 +30,8 @@ export interface WeeklyReport {
   score: number;
   hours_reclaimed: number;
   created_at: string;
+  check_ins?: number;
+  source?: "ai" | "built-in" | "safety"; // who wrote the text
 }
 
 export interface CircleMember {

@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { db } from "../lib/supabase";
+import { useState, useEffect, useMemo } from "react";
+import { db } from "../lib/storage";
 import { Task } from "../types";
 import { motion, AnimatePresence } from "motion/react";
-import { Play, Pause, RotateCcw, X, ShieldAlert, CheckCircle2, Moon, Sun, LogOut } from "lucide-react";
+import { Play, Pause, RotateCcw, X, ShieldAlert, CheckCircle2, LogOut } from "lucide-react";
 
 interface FocusLockViewProps {
   userId: string;
@@ -16,7 +16,6 @@ export function FocusLockView({ userId, stealthActive, onExit, onSignOut }: Focu
   const [timeLeft, setTimeLeft] = useState<number>(25 * 60);
   const [isRunning, setIsRunning] = useState(false);
   const [status, setStatus] = useState<"idle" | "running" | "completed">("idle");
-  const [completedSessionsCount, setCompletedSessionsCount] = useState(0);
 
   // Retrieve priority task
   const highestPriorityTask = useMemo(() => {
@@ -32,20 +31,25 @@ export function FocusLockView({ userId, stealthActive, onExit, onSignOut }: Focu
     }
   }, [selectedDuration, status]);
 
-  // Timer loop
+  // Counted from the clock, because a phone slows timers down while its screen is off.
   useEffect(() => {
-    let interval: any = null;
-    if (isRunning && timeLeft > 0) {
-      interval = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (timeLeft === 0 && isRunning) {
-      setIsRunning(false);
-      setStatus("completed");
-      setCompletedSessionsCount((c) => c + 1);
-    }
-    return () => clearInterval(interval);
-  }, [isRunning, timeLeft]);
+    if (!isRunning) return;
+    const endsAt = Date.now() + timeLeft * 1000;
+    const tick = () => {
+      const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+      setTimeLeft(left);
+      if (left === 0) {
+        setIsRunning(false);
+        setStatus("completed");
+      }
+    };
+    const interval = setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [isRunning]);
 
   const progressPercent = useMemo(() => {
     const totalSeconds = selectedDuration * 60;

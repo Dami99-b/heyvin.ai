@@ -1,78 +1,53 @@
-# Heyvin - Private Focus & Personal Sanctuary Workspace
+# Heyvin
 
-Heyvin is an offline-friendly, completely private personal success auditor and mental sanctuary designed for ambitious young women navigating domestic responsibilities, caretaking duties, or busy home environments. It helps students and young professionals protect their study hours, practice boundary setting, and pursue high-quality academic or career objectives with absolute confidentiality.
+[![CI](https://github.com/Dami99-b/heyvin.ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Dami99-b/heyvin.ai/actions/workflows/ci.yml)
 
----
+A study companion for young women with a busy home. It keeps a record of what interrupts your study time, shows when your home is usually calm, and helps you find the words to keep an hour for yourself.
 
-## 🌸 Our Mission
+**Try it:** [heyvinai.vercel.app](https://heyvinai.vercel.app). "Try the demo" opens an account with sample data.
 
-In many busy or traditional households, young women bear significant domestic demands and unexpected chores that fragment their available study hours. **Heyvin** is engineered to help you plan around these duties and measure your target hours while serving as a private support buffer.
+![The score page of the demo account](docs/score.png)
 
-Every feature of Heyvin operates under a **Strict Privacy Guarantee**: your diaries, study hours, and notes are not sent to global servers. They reside completely securely inside your local browser workspace.
+## What it does
 
----
+- **Daily log:** how stressful the day was, what interrupted you, and how many hours you kept.
+- **Score, heatmap and patterns:** all worked out from your own check-ins.
+- **Journal, weekly report, rehearsals and AI Mentor:** Google Gemini writes the answers. When it is not available you get a built-in answer, and the page says so.
+- **StudySync cover:** three clicks on the logo make the app look like a plain study planner.
+- **Focus timer and short calming exercises.**
 
-## ✨ Key Features
+## Where your data is
 
-### 1. 🛡️ Ultimate Stealth Cover Switch (StudySync)
-If unannounced guests or family members enter your study space, triple-clicking the top Logo or hitting an emergency hotkey instantly transforms the interface into **StudySync**—an unassuming academic syllabus directory showing educational courses (like "Intro to Statistical Models"). Your personal goals, logs, and diaries remain completely hidden until you safely toggle them back.
+- Everything you save is in your browser's `localStorage`. There is no database and no account server, so there is no backup, and an account exists in one browser only.
+- It is not encrypted. The password is stored as a salted PBKDF2 hash and locks the screen. Somebody who can open the developer tools in your browser can read the rest.
+- AI features send the text you wrote, your first name, country, home situation and goal, and a few totals from your check-ins. They go to this app's server and on to Google Gemini. Your email address is not sent, and the server logs no text.
+- A message that sounds like danger or self-harm gets emergency numbers in place of an AI answer. That is a list of words, so it will miss some. Heyvin is not a crisis service.
 
-### 2. 📊 Focus & Time Auditing
-- **Focus Indicator Simulator**: See how domestic chores, noise levels, and interruptions affect your daily learning pacing.
-- **Sovereignty Score**: Measure the portion of your day that belongs truly to your own personal growth.
-- **Focus Pattern Grid**: Track distraction patterns and find the absolute best daily times to study in peace.
+## How it is built
 
-### 3. 🧠 Therapeutic Coping & Practice Sanctuary
-- **Heyvin AI Journal**: Pour out thoughts in a secure local diary and receive comforting, optimistic guidance from Gemini.
-- **Boundary Rehearsal Suite**: Interactive scenarios to practice boundary phrasing with relatives before real-life interruptions happen.
-- **Support Shoutbox**: Share peer support pseudonymously with a feed of other young women striving for their goals.
+| Part | What is in it |
+| --- | --- |
+| `src/` | React 19, TypeScript, Tailwind CSS 4 and Vite |
+| `src/lib/storage.ts` | accounts, passwords and saved data |
+| `src/lib/score.ts`, `src/lib/patterns.ts` | every number on the screens |
+| `src/lib/api.ts` | the only file that talks to the server |
+| `server.ts` | Express: writes the prompts, allows 20 AI requests per address in 15 minutes, and has the built-in answers |
+| `api/index.ts` | the same server as a Vercel function |
 
-### 4. 🔑 Multi-Channel Safe Onboarding
-Supports fast, private local logins or instant **Google Sign-In** for quick connection to your workspace.
+## Run it
 
----
+You need Node.js 22 or newer.
 
-## 🛠️ Tech Stack & Setup
-
-- **Frontend**: React 18 with Vite, TypeScript, and Tailwind CSS.
-- **Backend API**: Node.js & Express server to proxy AI assistance API requests securely without exposing developer keys.
-- **Storage**: Safe, local device-nested data storage.
-
----
-
-## 🚀 Quick Local Development Setup
-
-### 1. Prerequisites
-Ensure you have Node.js (v18+) and npm installed.
-
-### 2. Installation
-Install all project dependencies:
 ```bash
 npm install
+cp .env.example .env   # add a Gemini key, or leave it empty for built-in answers
+npm run dev            # http://localhost:3000
 ```
 
-### 3. Environment Configuration
-Create a local `.env` file referencing the templates provided in `.env.example`:
-```env
-# Gemini API key for secure private journal insights
-GEMINI_API_KEY=your_gemini_key
+`npm run lint` checks the types, `npm test` runs the tests, and `npm run build && npm start` runs the production version.
 
-# Google OAuth credentials for safe login
-GOOGLE_CLIENT_ID=your_client_id
-GOOGLE_CLIENT_SECRET=your_client_secret
-```
+## Not done yet
 
-### 4. Directing Development Servers
-To boot the full-stack server under the required port config (`3000`):
-```bash
-npm run dev
-```
-Open **http://localhost:3000** in your browser.
-
----
-
-## 🔒 Security Commitments
-
-1. **Local-First Privacy**: Your diaries, plans, and reports reside on your physical computer.
-2. **Zero Third-Party Tracking**: We do not use third-party analytics cookies or hidden tracking scripts.
-3. **Emergency Stealth Trigger**: Accessible hotkeys instantly transition the view to a normal academy syllabus layout.
+- **Safe Circles**, sharing a score with friends, is a sample in the demo. It needs real accounts on a server.
+- **Premium** is a switch. Nothing is sold.
+- The request limit is counted in memory, so each running copy of the server counts on its own.

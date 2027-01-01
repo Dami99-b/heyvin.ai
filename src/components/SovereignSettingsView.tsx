@@ -1,10 +1,9 @@
 import React, { useState } from "react";
-import { 
-  User, Mail, MapPin, Home, Target, Shield, RefreshCw, Trash2, 
-  Eye, EyeOff, Save, Check, Key, Smartphone, AlertTriangle, Sparkles 
+import {
+    User, Mail, Home, Target, Shield, Trash2, Save, Check, AlertTriangle, Sparkles
 } from "lucide-react";
 import { UserProfile } from "../types";
-import { db } from "../lib/supabase";
+import { db, locationFor } from "../lib/storage";
 
 interface SovereignSettingsViewProps {
   user: UserProfile;
@@ -19,9 +18,6 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
   const [homeSituation, setHomeSituation] = useState<'Living with parents' | 'Partner' | 'In-laws' | 'Siblings' | 'Other'>(user.home_situation);
   const [primaryGoal, setPrimaryGoal] = useState<'University degree' | 'Career growth' | 'Starting a business'>(user.primary_goal);
   
-  // Custom secure state
-  const [pinCode, setPinCode] = useState(() => localStorage.getItem(`heyvin_pin_${user.uid}`) || "");
-  const [showPin, setShowPin] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
 
   // Premium membership & checkout state
@@ -35,27 +31,15 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     
-    let loc: 'Lagos' | 'Delhi' | 'Mexico' | 'Other' = "Other";
-    if (basedIn === 'Nigeria') loc = "Lagos";
-    else if (basedIn === 'India') loc = "Delhi";
-    else if (basedIn === 'Mexico') loc = "Mexico";
-
     const updatedUser: UserProfile = {
       ...user,
       username: username.trim() || user.username,
       email: email.trim() || user.email,
       based_in: basedIn,
-      location: loc,
+      location: locationFor(basedIn),
       home_situation: homeSituation,
       primary_goal: primaryGoal
     };
-
-    // Save pin
-    if (pinCode.trim()) {
-      localStorage.setItem(`heyvin_pin_${user.uid}`, pinCode.trim());
-    } else {
-      localStorage.removeItem(`heyvin_pin_${user.uid}`);
-    }
 
     onUpdateUser(updatedUser);
     setIsSaved(true);
@@ -69,7 +53,6 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
     db.clearUserData(user.uid);
     // Remove local storage elements
     localStorage.removeItem("heyvin_current_user");
-    localStorage.removeItem(`heyvin_pin_${user.uid}`);
     
     // Hard refresh to reload in logged-out landing state
     window.location.reload();
@@ -89,14 +72,14 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
               {stealthActive ? "User Profile Configuration" : "Sovereign Profile Settings"}
             </h3>
             <p className="text-[10px] uppercase tracking-wider font-extrabold text-[#7A6860]">
-              {stealthActive ? "Academic settings and encryption preferences" : "Personalize credentials, regional target goals, and security shields"}
+              {stealthActive ? "Name, region and goal" : "Your name, region, home and goal"}
             </p>
           </div>
         </div>
 
         {isSaved && (
           <span className="text-[10px] bg-emerald-50 text-emerald-800 border border-emerald-100 px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 animate-fadeIn">
-            <Check size={10} /> Profile updated securely
+            <Check size={10} /> Saved
           </span>
         )}
       </div>
@@ -123,7 +106,7 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 font-sans block">Secure Email</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 font-sans block">Email</label>
                 <div className="relative">
                   <Mail size={13} className="absolute left-3 top-3.5 text-gray-400" />
                   <input
@@ -197,45 +180,12 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
               </div>
             </div>
 
-            {/* Quick Lock PIN Setup to guard logs if uninvited guests use device */}
-            <div className="pt-4 border-t border-gray-50 space-y-3">
-              <div className="flex justify-between items-start">
-                <div>
-                  <h4 className="text-xs font-serif font-bold text-[#1A1414] flex items-center gap-1.5">
-                    <Key size={13} className="text-[#C9983A]" />
-                    Chamber Privacy Protect (PIN Pin Code)
-                  </h4>
-                  <p className="text-[10.5px] text-[#7A6860] mt-0.5 max-w-md leading-relaxed">
-                    Set an optional 4-digit numeric code. If enabled, trying to exit stealth mode or view raw sovereignty scores will always ask for lock confirmation.
-                  </p>
-                </div>
-              </div>
-
-              <div className="relative max-w-[200px]">
-                <input
-                  type={showPin ? "text" : "password"}
-                  maxLength={4}
-                  placeholder="e.g. 1989"
-                  value={pinCode}
-                  onChange={(e) => setPinCode(e.target.value.replace(/\D/g, ''))}
-                  className="w-full p-2.5 pr-10 rounded-xl border border-gray-200 text-xs text-gray-800 focus:outline-none tracking-[0.4em] font-bold"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPin(!showPin)}
-                  className="absolute right-3 top-3 text-gray-400 hover:text-gray-600 cursor-pointer"
-                >
-                  {showPin ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-              </div>
-            </div>
-
             <button
               type="submit"
               className="w-full py-3 mt-4 rounded-xl text-xs font-bold text-white bg-[#7C2D3E] cursor-pointer hover:bg-[#60202e] transition-all flex items-center justify-center gap-2 shadow-xs"
             >
               <Save size={14} />
-              <span>Securely Save Preferences</span>
+              <span>Save</span>
             </button>
           </form>
         </div>
@@ -244,22 +194,22 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
         <div className="space-y-6">
           <div className="p-4 bg-[#FAF7F2] border border-[#EDE8E0] rounded-xl space-y-3">
             <h4 className="text-xs font-serif font-bold text-gray-850 flex items-center gap-1.5">
-              <Shield size={13} className="text-emerald-700" /> Local Autonomy Protection
+              <Shield size={13} className="text-emerald-700" /> Where your data is
             </h4>
-            <p className="text-[11px] text-[#7A6860] leading-relaxed">
-              Heyvin operates with private localized hosting, secure pseudonym accounts, and automated offline data backup. Your family members, domestic partners, and network hosts have zero visibility of your career blueprints.
+            <p className="text-xs text-[#7A6860] leading-relaxed">
+              Everything you save is kept in this browser. There is no account server and no backup, so clearing this browser's data deletes it.
             </p>
-            <div className="border-t border-gray-150 pt-2 text-[10.5px] text-gray-500 font-serif italic">
-              "Your intellectual pursuits are a sovereign domain. Safeguard your pacing."
-            </div>
+            <p className="text-xs text-[#7A6860] leading-relaxed">
+              It is not encrypted. On a shared computer, somebody who knows how can read it, even when you are signed out. Text you send to an AI feature goes to Google Gemini.
+            </p>
           </div>
 
-          {/* Pro features. Nothing is sold: there is no payment in this prototype. */}
+          {/* Premium. Nothing is sold: there is no payment in this prototype. */}
           <div className="p-4 bg-gradient-to-br from-orange-50/70 to-red-50/50 border border-orange-200/60 rounded-xl space-y-4">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-serif font-bold text-amber-950 flex items-center gap-1.5">
                 <Sparkles size={13} className="text-[#7C2D3E] animate-pulse" />
-                Heyvin Pro Upgrade
+                Heyvin Premium
               </h4>
               <span className={`text-[9px] px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider ${
                 isPro 
@@ -272,8 +222,8 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
             
             <p className="text-[11px] text-gray-700 leading-normal">
               {isPro
-                ? "Congratulations! Your secure channel is boosted. You have infinite access to personal schedule templates, CBT grounding toolkits, and premium weekly reports."
-                : "Unlock sovereign focus with professional grade AI weekly forecasting, priority server bandwidth, and automated domestic schedule planners."
+                ? "Every screen is open."
+                : "Opens the journal, weekly report, patterns, heatmap, AI mentor and dark theme."
               }
             </p>
             
@@ -289,13 +239,13 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
                   }}
                   className="w-full py-1.5 px-3 text-[10px] text-amber-900 border border-amber-800/20 bg-amber-500/10 hover:bg-amber-500/20 rounded-xl transition-all font-bold tracking-wide cursor-pointer"
                 >
-                  Turn on Pro (free, this is a prototype)
+                  Turn on Premium (free in this prototype)
                 </button>
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="text-center font-bold text-emerald-800 text-[10.5px] flex items-center justify-center gap-1.5 pt-1">
-                  <span>✓ Premium Account Sovereign Active</span>
+                  <span>✓ Premium is on</span>
                 </div>
                 <button
                   type="button"
@@ -307,7 +257,7 @@ export function SovereignSettingsView({ user, onUpdateUser, stealthActive }: Sov
                   }}
                   className="w-full py-1.5 px-2 text-[9px] text-[#7C2D3E] border border-red-200 hover:bg-red-50 rounded-xl transition-all font-semibold font-mono tracking-wider cursor-pointer"
                 >
-                  Demo Lock (Revert to Standard)
+                  Turn it off
                 </button>
               </div>
             )}

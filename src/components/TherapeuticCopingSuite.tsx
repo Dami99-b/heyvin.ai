@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { 
-  Brain, Heart, Shield, RefreshCw, MessageSquare, Clipboard, Check, HelpCircle, 
-  Sparkles, Smile, ArrowRight, BookOpen, Volume2, UserCheck, Lock, Trash2
+import {
+    Brain, Heart, Shield, Clipboard, Check, HelpCircle,
+    Sparkles, Smile, UserCheck, Trash2
 } from "lucide-react";
-import { db } from "../lib/supabase";
+import { db } from "../lib/storage";
 
 interface TherapeuticCopingSuiteProps {
   userId: string;
@@ -69,13 +69,13 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
     current.unshift(newReframe);
     db.save(userId, "cbt_reframes", current);
     
-    // Save to circle activity anonymously to inspire sisters!
+    // Note it in the activity list
     const newAct = {
       id: Math.random().toString(36).substr(2, 9),
       user_id: userId,
-      username: "Anonymous Sister",
+      username: "Me",
       activity_type: "calm" as const,
-      anonymized_label: "A sister completed a CBT cognitive reframing worksheet 🧠✨",
+      anonymized_label: "Finished a reframing worksheet 🧠",
       created_at: new Date().toISOString()
     };
     const circleActs = db.get<any>(userId, "circle_activity") || [];
@@ -190,7 +190,7 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
               {stealthActive ? "Academic Stress Shield & Coping Tools" : "Sovereign Mind & Coping Suite"}
             </h3>
             <p className="text-[10px] uppercase tracking-wider font-extrabold text-[#7A6860]">
-              {stealthActive ? "Cognitive Restorations & Boundary Scripts" : "Psychological Armour & CBT Worksheets"}
+              {stealthActive ? "Worksheets for stressful days" : "Small exercises for hard moments"}
             </p>
           </div>
         </div>
@@ -238,7 +238,7 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
             <div className="bg-[#FAF7F2] border border-[#EDE8E0] rounded-xl p-4 flex gap-3 text-xs leading-relaxed text-[#7A6860]">
               <Brain size={18} className="text-[#7C2D3E] flex-shrink-0 mt-0.5" />
               <p>
-                <strong>Cognitive Reframing</strong> is a scientifically proven CBT technique to challenge automatic negative thoughts born out of high domestic load or household stress. Identify the exact distortion pattern and formulate a resilient alternative.
+                <strong>Cognitive Reframing</strong> is a self-help exercise from cognitive behavioural therapy (CBT). It is not treatment. Use it to challenge automatic negative thoughts born out of high domestic load or household stress. Identify the exact distortion pattern and formulate a resilient alternative.
               </p>
             </div>
 
@@ -377,7 +377,7 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
               {/* Saved cognitive reframes */}
               <div className="flex flex-col h-full space-y-3">
                 <span className="text-[10px] uppercase font-extrabold tracking-widest text-[#7A6860] block">
-                  Encrypted Reframing Shields ({savedReframes.length})
+                  Saved thoughts ({savedReframes.length})
                 </span>
 
                 <div className="flex-1 overflow-y-auto max-h-[300px] border border-gray-100 rounded-xl bg-[#FAF7F2]/40 divide-y divide-gray-100">
@@ -433,7 +433,7 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
             <div className="bg-[#FAF7F2] border border-[#EDE8E0] rounded-xl p-4 flex gap-3 text-xs leading-relaxed text-[#7A6860]">
               <Smile size={18} className="text-[#7C2D3E] flex-shrink-0 mt-0.5" />
               <p>
-                When acute local disruption, high chore exhaustion, or environmental screaming triggers distress, use this interactive <strong>5-4-3-2-1 Somatic Grounding Tool</strong>. It anchors your neural center by engaging your physical surroundings, dampening psychological noise.
+                When everything is loud or too much, try the <strong>5-4-3-2-1 exercise</strong>. Naming what you can see, touch, hear, smell and taste brings your attention back to the room.
               </p>
             </div>
 
@@ -684,9 +684,9 @@ export function TherapeuticCopingSuite({ userId, stealthActive }: TherapeuticCop
                           {
                             id: Math.random().toString(36).substr(2, 9),
                             user_id: userId,
-                            username: "Anonymous Sister",
+                            username: "Me",
                             activity_type: "calm" as const,
-                            anonymized_label: "A sister successfully centered her neural state using Somatic Grounding 🌸🧘",
+                            anonymized_label: "Finished a grounding exercise 🌸",
                             created_at: new Date().toISOString()
                           },
                           ...(db.get<any>(userId, "circle_activity") || [])

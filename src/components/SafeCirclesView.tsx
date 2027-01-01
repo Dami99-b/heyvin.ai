@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Users, Mail, Compass, HelpCircle, Heart, PlusCircle, CheckCircle, Lock, ShieldAlert } from "lucide-react";
+import { Users, Mail, Heart, PlusCircle, CheckCircle } from "lucide-react";
 import { CircleMember, CircleInvite, CircleActivity, UserProfile } from "../types";
-import { db } from "../lib/supabase";
+import { db, DEMO_UID } from "../lib/storage";
 
 interface SafeCirclesViewProps {
   user: UserProfile;
@@ -63,7 +63,7 @@ export default function SafeCirclesView({ user, stealthActive }: SafeCirclesView
     setInviteEmail("");
     setShowInviteModal(false);
     loadCircleData();
-    showToast("Invite sent. When they join Heyvin, they'll appear in your circle.");
+    showToast("Sample only: no email was sent.");
   };
 
   const handleSendNudge = (member: CircleMember) => {
@@ -80,13 +80,26 @@ export default function SafeCirclesView({ user, stealthActive }: SafeCirclesView
     nudges.push(mockNudge);
     db.save(user.uid, "circle_nudges", nudges);
 
-    showToast(`Quiet nudge sent. ${member.name} will be notified privately.`);
+    showToast(`Sample only: ${member.name} is made up, so nothing was sent.`);
   };
 
   const showToast = (message: string) => {
     setToastMsg(message);
     setTimeout(() => setToastMsg(null), 4000);
   };
+
+  if (user.uid !== DEMO_UID) {
+    return (
+      <div id="safe_circles_container" className="max-w-xl mx-auto py-16 text-center space-y-3">
+        <Users size={28} className="mx-auto text-[#7C2D3E]" />
+        <h2 className="text-xl font-bold font-serif text-amber-950">{stealthActive ? "Study groups are not ready yet" : "Safe Circles is not ready yet"}</h2>
+        <p className="text-sm text-gray-600 leading-relaxed">
+          A circle has to connect several people, and Heyvin keeps everything in your own browser, so there is nobody to connect to yet.
+          The demo account shows the idea with made-up people.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div id="safe_circles_container" className="space-y-6 max-w-4xl mx-auto relative">
@@ -115,9 +128,13 @@ export default function SafeCirclesView({ user, stealthActive }: SafeCirclesView
           {stealthActive ? "Peer Research Groups" : "Safe Circles"}
         </h2>
         <p className="text-sm text-gray-500 mt-1">
-          {stealthActive ? "Establish quiet academic support networks. Share research grades anonymously." : "A private, encrypted peer support network — invite up to 3 trusted sisters who see only what you choose to show."}
+          {stealthActive ? "Small study groups that keep each other going." : "Up to three people you trust, who see only your weekly score."}
         </p>
       </div>
+
+      <p className="text-sm text-amber-950 bg-amber-50 border border-amber-200 rounded-xl p-3">
+        This is a sample. The people are made up, and invites and nudges are not sent to anybody.
+      </p>
 
       {/* Circle Members (Max 3 slots grid) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
@@ -245,14 +262,6 @@ export default function SafeCirclesView({ user, stealthActive }: SafeCirclesView
         )}
       </div>
 
-      {/* Privacy Notice Disclaimer */}
-      <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 flex gap-3 text-xs leading-relaxed text-gray-500">
-        <Lock size={20} className="text-gray-400 flex-shrink-0 mt-0.5" />
-        <p>
-          <strong>Heyvin Privacy Protection:</strong> Your circle members explicitly view only your weekly aggregate Sovereignty Score (numeric indicator) and broad mood signposts in their feed. Your journals, checklist notes, homework categories, and voice rehearsals exist exclusively safe and locked on your local device — never exposed to external views.
-        </p>
-      </div>
-
       {/* Invitation Modal */}
       {showInviteModal && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -295,7 +304,7 @@ export default function SafeCirclesView({ user, stealthActive }: SafeCirclesView
                 type="submit"
                 className="w-full py-2.5 rounded-xl text-xs font-bold text-white bg-amber-900 cursor-pointer hover:bg-amber-950 transition-all shadow-sm"
               >
-                Send Secure Invitation
+                Add sample invite
               </button>
             </form>
           </div>

@@ -1,617 +1,408 @@
 import express from "express";
+import type { NextFunction, Request, Response } from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { rateLimit } from "express-rate-limit";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const thisFile = fileURLToPath(import.meta.url);
+const PORT = Number(process.env.PORT) || 3000;
+const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+const AI_TIMEOUT_MS = 20_000; // vercel.json lets the function run for 30 seconds
 
 const app = express();
-const PORT = 3000;
+app.disable("x-powered-by");
+app.set("trust proxy", 1); // one proxy in front (Vercel), so req.ip is the visitor
+app.use(express.json({ limit: "32kb" }));
 
-app.use(express.json());
+// On Vercel every /api request reaches this one function. vercel.json passes the path
+// that was really asked for, and it has to be restored before anything else looks at it.
+app.use((req, _res, next) => {
+  const original = req.query.__vercel_original_path;
+  if (typeof original === "string" && original.startsWith("/api/")) {
+    const url = new URL(req.url, "http://localhost");
+    url.searchParams.delete("__vercel_original_path");
+    req.url = original + url.search;
+  }
+  next();
+});
 
-// Feature 2: Rate limiter for protecting AI server loads against scrapers/overuse
-const aiRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // max 20 requests per window
-  keyGenerator: (req) => {
-    const bodyUserId = req.body?.user_id || req.body?.userId || req.body?.userData?.uid;
-    const headerUserId = req.headers?.["user-id"];
-    // Identify user by login identifier, fallback to express IP Address tracker
-    return String(bodyUserId || headerUserId || req.ip || "anonymous_ip");
-  },
-  handler: (req, res) => {
-    res.status(429).json({
-      error: "Too Many Requests",
-      message: "Heyvin is pacing AI server loads securely. You've hit your limit of 20 requests per 15 minutes. Please pause and take a brief breathing window."
-    });
-  },
+// ---------------------------------------------------------------------------
+// Limits and logs for the routes that cost money
+// ---------------------------------------------------------------------------
+
+// Counted by address. A user id sent by the browser can be changed for every request.
+const aiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  validate: false,
+  message: { error: "Too many requests", message: "That is 20 AI requests in 15 minutes. Please take a short break and try again." },
 });
 
-// Feature 3: Structured JSON logging to the node console for production Vercel dashboards
-const aiLoggerMiddleware = (req: any, res: any, next: any) => {
+// One JSON line for each AI request. It never contains what the user wrote.
+function logAI(req: Request, res: Response, next: NextFunction) {
   const start = Date.now();
-  const originalJson = res.json;
-
-  res.json = function (body: any) {
-    const duration = Date.now() - start;
-    const userId = req.body?.user_id || req.body?.userId || req.body?.userData?.uid || req.headers?.["user-id"] || "anonymous";
-    const status = res.statusCode >= 200 && res.statusCode < 300 ? "success" : "error";
-    const endpointPath = req.originalUrl || req.url;
-
+  res.on("finish", () => {
     console.log(JSON.stringify({
-      timestamp: new Date().toISOString(),
-      userId: userId,
-      user_id: userId,
-      routeName: endpointPath,
-      route: endpointPath,
-      endpoint: endpointPath,
-      responseTimeMs: duration,
-      response_time_ms: duration,
-      status: status,
-      status_code: res.statusCode,
-      error_message: res.statusCode >= 400 ? (body?.error || body?.message || "AI API Request failure") : undefined
+      time: new Date().toISOString(), route: req.baseUrl + req.path, status: res.statusCode,
+      ms: Date.now() - start, source: res.locals.source, reason: res.locals.reason,
     }));
-
-    return originalJson.call(this, body);
-  };
-
+  });
   next();
+}
+
+const ai = express.Router();
+ai.use(aiLimiter, logAI);
+
+// ---------------------------------------------------------------------------
+// Gemini
+// ---------------------------------------------------------------------------
+
+/** Why there is no AI answer. Sent to the browser too, so it never holds details. */
+type Reason = "no-key" | "key-rejected" | "model-not-found" | "quota" | "timeout" | "error";
+type Answer = { text: string } | { reason: Reason };
+
+let client: GoogleGenAI | null = null;
+function gemini(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  client ??= new GoogleGenAI({ apiKey });
+  return client;
+}
+
+function reasonFor(error: unknown): Reason {
+  const { status, message = "" } = error as { status?: number; message?: string };
+  if (message === "timeout") return "timeout";
+  if (status === 401 || status === 403 || /api[ _]key/i.test(message)) return "key-rejected";
+  if (status === 404) return "model-not-found";
+  if (status === 429) return "quota";
+  return "error";
+}
+
+async function ask(system: string, input: string, options: { json?: boolean; temperature?: number } = {}): Promise<Answer> {
+  const google = gemini();
+  if (!google) return { reason: "no-key" };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), AI_TIMEOUT_MS); });
+    const answer = await Promise.race([
+      google.models.generateContent({
+        model: MODEL,
+        contents: [{ role: "user", parts: [{ text: input }] }],
+        config: {
+          systemInstruction: system,
+          temperature: options.temperature ?? 0.7,
+          ...(options.json ? { responseMimeType: "application/json" } : {}),
+        },
+      }),
+      late,
+    ]);
+    const text = answer.text?.trim();
+    return text ? { text } : { reason: "error" };
+  } catch (error) {
+    const reason = reasonFor(error);
+    console.warn(JSON.stringify({ time: new Date().toISOString(), event: "gemini-failed", reason, message: String((error as Error)?.message).slice(0, 300) }));
+    return { reason };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Sends the AI's words, or words written here when there are none. The browser is told which. */
+function send(res: Response, field: string, answer: Answer, builtIn: () => string, extra: Record<string, unknown> = {}) {
+  const fromAI = "text" in answer;
+  res.locals.source = fromAI ? "ai" : "built-in";
+  if (!fromAI) res.locals.reason = answer.reason;
+  res.json({
+    ...extra,
+    [field]: fromAI ? answer.text : builtIn(),
+    source: res.locals.source,
+    ...(fromAI ? {} : { reason: answer.reason }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// What the browser sends
+// ---------------------------------------------------------------------------
+
+/** One line of plain text with a length limit. Anything else becomes the default. */
+function line(value: unknown, fallback = "", max = 120): string {
+  return typeof value === "string" && value.trim() ? value.replace(/\s+/g, " ").trim().slice(0, max) : fallback;
+}
+
+function longText(value: unknown, max = 6000): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function number(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
+}
+
+function person(value: any) {
+  return {
+    name: line(value?.username, "friend", 40),
+    country: line(value?.based_in, "her country", 40),
+    home: line(value?.home_situation, "with family", 80),
+    goal: line(value?.primary_goal, "her studies", 80),
+  };
+}
+
+/** What her own check-ins show. The browser works it out, because they are kept there. */
+function facts(value: any) {
+  return {
+    checkIns: number(value?.checkIns) ?? 0,
+    hours: number(value?.hoursReclaimed) ?? 0,
+    stress: number(value?.averageStress),
+    score: number(value?.score),
+    completed: line(value?.completionRate, "", 10),
+    calm: line(value?.calmestTime, "", 20),
+    busy: line(value?.busiestTime, "", 20),
+    friction: line(value?.topFriction, "", 80),
+  };
+}
+
+const describe = (f: ReturnType<typeof facts>) => [
+  `Check-ins: ${f.checkIns}`,
+  `Hours protected: ${f.hours}`,
+  f.stress === null ? "" : `Average stress: ${f.stress}%`,
+  f.score === null ? "" : `Sovereignty score: ${f.score} of 100`,
+  f.completed ? `Tasks finished: ${f.completed}` : "",
+  f.calm ? `Calmest time in her check-ins: ${f.calm}` : "",
+  f.busy ? `Most stressful time in her check-ins: ${f.busy}` : "",
+  f.friction ? `Interruption she logs most: ${f.friction}` : "",
+].filter(Boolean).join("\n");
+
+// Words that mean somebody may be hurt. An AI must not be the one to answer these. It is
+// better to show the help message once too often than to miss it.
+const IN_DANGER = new RegExp([
+  /\b(kill(ing)? myself|suicid\w*|end my life|want to die|hurt(ing)? myself|self[- ]?harm\w*)\b/,
+  /\b(hit|hits|hitting|hurts|slap(s|ped)?|rape[sd]?|molest(s|ed)?|abus(es?|ed|ing)|threaten(s|ed|ing)?|chok(es?|ed|ing)) me\b/,
+  /\bbeat(s|ing)? me\b(?! (to it|at (it|that|this|chess|ludo|whot|cards?|games?|football|maths?))\b)/,
+  /\b((he|she|they) (will|might|is going to|are going to) (hurt|kill|beat) me|(not safe|unsafe) at home|(afraid|scared) to go home)\b/,
+  /\b(me (pega|golpea|viola|amenaza)|quiero morir(me)?|matarme)\b/, // Spanish
+  /\b(marna chaht[ai]|mujhe maa?rt[aei])\b/, // Hindi
+].map((words) => words.source).join("|"), "i");
+const GET_HELP = "What you wrote sounds serious, and you deserve help from a person, not an app. If you are in danger now, call your local emergency number (112 in Nigeria and India, 911 in Mexico). If you can, tell someone you trust today. Heyvin is an AI and cannot call anyone for you.";
+
+const VOICE = "Write in a warm, direct and plain voice. Use only the facts you are given and never invent events, numbers or habits. You are an AI, so never claim to be a person.";
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "healthy", ai: process.env.GEMINI_API_KEY ? "configured" : "off", time: new Date().toISOString() });
+});
+
+ai.post("/generate-report", async (req, res) => {
+  const who = person(req.body?.userData);
+  const week = facts(req.body?.userData);
+  const answer = await ask(
+    `You write Heyvin's weekly report for ${who.name}, who lives in ${who.country} (${who.home}) and is working toward: ${who.goal}.
+${VOICE}
+Write exactly four short sections separated by a blank line, each starting with its label:
+"This Week: " what her numbers show, in 2 or 3 sentences.
+"What's Working: " one or two things that went well according to the numbers.
+"Next Week's Forecast: " when to expect friction and when it is calm, going only by her own check-ins.
+"Your Sovereignty Move: " one specific thing to do next week.
+No bullet points, no headings, under 300 words.`,
+    describe(week),
+  );
+  send(res, "report", answer, () => builtInReport(week));
+});
+
+ai.post("/pattern-insights", async (req, res) => {
+  const who = person(req.body?.userData);
+  const all = facts(req.body?.userData);
+  const answer = await ask(
+    `You explain the patterns in the check-ins of ${who.name}, who lives in ${who.country} (${who.home}) and is working toward: ${who.goal}.
+${VOICE}
+Write 3 sentences, under 80 words, with no title and no bullet points: when stress is highest, when it is lowest, and one practical tip.`,
+    describe(all),
+  );
+  send(res, "insights", answer, () => builtInPattern(all));
+});
+
+ai.post("/rehearse-chat", async (req, res) => {
+  const who = person(req.body?.userData);
+  const situation = line(req.body?.situation, "", 400);
+  const reply = longText(req.body?.reply, 1000);
+  if (!reply) return res.status(400).json({ error: "Write what you would say first." });
+  const answer = await ask(
+    `You coach ${who.name}, who lives in ${who.country} (${who.home}) and is working toward: ${who.goal}. She is practising how to protect her study time politely.
+${VOICE}
+Judge her reply and answer in one block, under 100 words, that starts with one of these labels:
+"Heyvin Analysis [Clear and firm]: " if it is polite and sets a limit without apologising.
+"Heyvin Analysis [Too apologetic]: " if it says sorry or asks for permission.
+"Heyvin Analysis [Unclear]: " if it avoids the point.
+Then say what worked, what to change, and one sentence she could say instead.`,
+    `The situation: ${situation || "a request that interrupts her study time"}\nHer reply: ${reply}`,
+  );
+  send(res, "text", answer, () => builtInRehearsal(reply));
+});
+
+const MOODS = ["Overwhelmed", "Heavy", "Okay", "Calm", "Strong"] as const;
+type Mood = (typeof MOODS)[number];
+
+ai.post("/analyze-journal", async (req, res) => {
+  const content = longText(req.body?.content);
+  if (!content) return res.status(400).json({ error: "Content is required" });
+  if (IN_DANGER.test(content)) {
+    res.locals.source = "safety";
+    return res.json({ mood: "Overwhelmed", ai_reflection: GET_HELP, source: "safety" });
+  }
+  const answer = await ask(
+    `You read one journal entry by a young woman with a busy home life and answer with a JSON object with two keys:
+"mood": one of ${MOODS.map((m) => `"${m}"`).join(", ")}.
+"reflection": at most 2 sentences. Say what you heard, then one gentle thought. Do not preach and do not diagnose.
+${VOICE}`,
+    content,
+    { json: true },
+  );
+  if ("text" in answer) {
+    try {
+      const { mood, reflection } = JSON.parse(answer.text);
+      if (MOODS.includes(mood) && typeof reflection === "string" && reflection.trim()) {
+        return send(res, "ai_reflection", { text: reflection.trim() }, () => "", { mood });
+      }
+    } catch { /* not JSON: use the built-in words */ }
+  }
+  const mood = builtInMood(content);
+  send(res, "ai_reflection", "text" in answer ? { reason: "error" } : answer, () => REFLECTIONS[mood], { mood });
+});
+
+ai.post("/morning-briefing", async (req, res) => {
+  const day = line(req.body?.userData?.dayOfWeek, "today", 12);
+  const tasks = Math.max(0, number(req.body?.userData?.pendingTaskCount) ?? 0);
+  const calm = line(req.body?.userData?.calmestTime, "", 20);
+  const mood = line(req.body?.userData?.lastJournalMood, "", 20);
+  const answer = await ask(
+    `You write Heyvin's morning note for a young woman with a busy home. ${VOICE}
+Write 3 short sentences, under 60 words: greet the day, use one of the facts, and say what to protect today.`,
+    [`Day: ${day}`, `Tasks waiting: ${tasks}`, calm && `Calmest time in her check-ins: ${calm}`, mood && `Mood in her last journal entry: ${mood}`].filter(Boolean).join("\n"),
+  );
+  send(res, "briefing", answer, () => [
+    day === "today" ? "Good morning." : `Happy ${day}.`,
+    tasks ? `You have ${tasks} ${tasks === 1 ? "task" : "tasks"} waiting.` : "Your task list is clear, so choose one thing that matters today.",
+    calm ? `Your calmest check-ins are around ${calm}, so do the hardest part then.` : "Log a check-in after you study, and I can tell you when your home is calmest.",
+  ].join(" "));
+});
+
+ai.post("/support/message", async (req, res) => {
+  const message = longText(req.body?.message, 2000);
+  if (!message) return res.status(400).json({ error: "Message text is required" });
+  if (IN_DANGER.test(message)) {
+    res.locals.source = "safety";
+    return res.json({ reply: GET_HELP, source: "safety" });
+  }
+  const who = person(req.body?.userData);
+  const topic = line(req.body?.category, "family pressure", 60);
+  const answer = await ask(
+    `You are Heyvin's AI mentor. You talk with ${who.name}, a student who lives in ${who.country} (${who.home}). The topic is: ${topic}.
+${VOICE} You are not a counsellor. If she may be in danger, tell her first to contact someone she trusts or her local emergency number.
+Write 2 or 3 short paragraphs, 80 to 140 words: show that you understood, then give one concrete thing to do, such as the exact words she could say. No bullet points.`,
+    message,
+    { temperature: 0.8 },
+  );
+  send(res, "reply", answer, () => builtInSupport(topic));
+});
+
+app.use("/api", ai);
+app.use("/api", (_req, res) => { res.status(404).json({ error: "Not found" }); });
+app.use((error: any, _req: Request, res: Response, _next: NextFunction) => {
+  const status = error?.status >= 400 && error.status < 500 ? error.status : 500;
+  res.status(status).json({ error: status === 413 ? "That text is too long." : status < 500 ? "The request could not be read." : "Something went wrong." });
+});
+
+// ---------------------------------------------------------------------------
+// Words for when Gemini does not answer. They only repeat what the check-ins say.
+// ---------------------------------------------------------------------------
+
+function builtInReport(f: ReturnType<typeof facts>): string {
+  if (!f.checkIns) {
+    return `This Week: There are no check-ins yet, so there is nothing to report.
+
+What's Working: You opened this page, which is a start.
+
+Next Week's Forecast: After about five check-ins at different times of day, this section can show when your home is calm.
+
+Your Sovereignty Move: Log one check-in after your next study session.`;
+  }
+  return `This Week: You logged ${f.checkIns} ${f.checkIns === 1 ? "check-in" : "check-ins"} and protected ${f.hours} ${f.hours === 1 ? "hour" : "hours"} for yourself.${f.stress === null ? "" : ` Your average stress was ${f.stress}%.`}${f.score === null ? "" : ` Your sovereignty score is ${f.score}.`}
+
+What's Working: ${f.calm ? `Your calmest check-ins were around ${f.calm}.` : "You kept a record of your days."}${f.completed ? ` You have finished ${f.completed} of your tasks.` : ""}
+
+Next Week's Forecast: ${f.busy ? `Going by your own check-ins, expect the most friction around ${f.busy}${f.friction ? ` (${f.friction})` : ""}.` : "Log check-ins at different times of day to see when friction is highest."}
+
+Your Sovereignty Move: ${f.calm ? `Put your hardest study block around ${f.calm}, and tell your family about it the evening before.` : "Choose one hour next week, and tell your family about it the evening before."}`;
+}
+
+function builtInPattern(f: ReturnType<typeof facts>): string {
+  if (!f.calm || !f.busy) return "Log a few more check-ins at different times of day, and the calm and busy parts of your day will show up here.";
+  return `Across your ${f.checkIns} check-ins, stress is highest around ${f.busy} and lowest around ${f.calm}.${f.friction ? ` The interruption you log most is "${f.friction}".` : ""} Keep your hardest work for the time around ${f.calm}.`;
+}
+
+function builtInRehearsal(reply: string): string {
+  const text = reply.toLowerCase();
+  if (/\bsorry\b|apolog|please let me|\bbeg\b|forgive me/.test(text)) {
+    return "Heyvin Analysis [Too apologetic]: You can be polite without saying sorry. Try: \"I will help at six, when this is finished.\"";
+  }
+  if (!/exam|stud|class|assignment|book|degree|deadline|homework|test|\bat \d|\bafter\b|\bwhen\b|\bby \d/.test(text)) {
+    return "Heyvin Analysis [Unclear]: Say what you are doing and when you will be free. Try: \"I have an exam tomorrow. I can help after seven.\"";
+  }
+  return "Heyvin Analysis [Clear and firm]: You gave a reason or a time and did not apologise for it. Say it once, calmly, and do not add more reasons.";
+}
+
+function builtInMood(content: string): Mood {
+  const text = content.toLowerCase();
+  const has = (...words: string[]) => words.some((word) => text.includes(word));
+  if (has("exhausted", "cry", "scream", "can't handle", "overwhelmed", "too much", "frustrated")) return "Overwhelmed";
+  if (has("heavy", "sad", "chores", "stuck", "tired", "burden")) return "Heavy";
+  if (has("proud", "strong", "conquer", "achieve", "resolved")) return "Strong";
+  if (has("calm", "peace", "chill", "quiet", "focus")) return "Calm";
+  return "Okay";
+}
+
+const REFLECTIONS: Record<Mood, string> = {
+  Overwhelmed: "That sounds like a lot at once, and it makes sense that you feel swamped. A three-minute pause to breathe is a real way to get some space back.",
+  Heavy: "Carrying your studies and the work at home together is heavy. Tomorrow is another chance to keep one hour for yourself.",
+  Okay: "Thank you for writing this down. One focused hour at a time is enough.",
+  Calm: "It is good that today had some quiet in it. Notice what made it calm, so you can do it again.",
+  Strong: "You sound sure of yourself today. Write down what you did, so you can read it on a harder day.",
 };
 
-const aiRoutes = [
-  "/api/generate-report",
-  "/api/pattern-insights",
-  "/api/rehearse-chat",
-  "/api/analyze-journal",
-  "/api/morning-briefing"
-];
-
-// Mount rate limit protection and structured logs recording
-app.use(aiRoutes, aiRateLimiter, aiLoggerMiddleware);
-
-// Vercel URL normalizing middleware to translate internal function rewrites back to expected routes
-app.use((req, res, next) => {
-  
-  // 1. If we forwarded the original path via vercel.json rewrite query string, restore it
-  const originalPath = req.query.__vercel_original_path as string;
-  if (originalPath) {
-    try {
-      // Reconstruct req.url with original path, keeping all other query params intact
-      const urlObj = new URL(req.url, "http://localhost");
-      urlObj.pathname = originalPath;
-      urlObj.searchParams.delete("__vercel_original_path");
-      req.url = urlObj.pathname + urlObj.search;
-
-      // Define writable path override so Express router matches on the restored path
-      Object.defineProperty(req, "path", {
-        value: urlObj.pathname,
-        writable: true,
-        configurable: true
-      });
-
-      // Synchronize req.query with the updated URL parameters
-      const restoredQuery: Record<string, any> = {};
-      urlObj.searchParams.forEach((val, key) => {
-        restoredQuery[key] = val;
-      });
-      req.query = restoredQuery;
-
-    } catch (e: any) {
-      console.error("[ROUTE LOG] Error while reconstructing original url:", e);
-    }
+function builtInSupport(topic: string): string {
+  if (/power|utility|blackout/i.test(topic)) {
+    return "Power cuts are tiring, and they always seem to come at the wrong time. Download what you need while there is light, and keep your phone for study only once it goes.\n\nIf mornings are more reliable at your place, try one early block tomorrow before the house wakes up.";
   }
-
-  next();
-});
-
-// Lazy-initialize Gemini client
-let aiClient: GoogleGenAI | null = null;
-function getAI() {
-  if (!aiClient) {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) {
-      console.warn("GEMINI_API_KEY is not set. Using rich fallback logic.");
-      return null;
-    }
-    aiClient = new GoogleGenAI({
-      apiKey: key,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
+  if (/panic|exam|syllabus/i.test(topic)) {
+    return "It is hard to think when everything feels due at once. Take one page and write down only what is due this week.\n\nThen pick the smallest item and give it 25 minutes. You do not have to solve the whole syllabus tonight.";
   }
-  return aiClient;
+  return "It is hard to keep a plan when people need you at any moment. A time works better than an argument. You could say: \"I will do it at twelve, as soon as this is handed in.\"\n\nSay it once, calmly, and then do it at twelve. People stop asking twice when the time you give is true.";
 }
 
-// Helper to wrap promise with a strict timeout to avoid hangs or connection timeouts in low network or restricted containers
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number = 4200, errorMsg: string = "Connection timed out"): Promise<T> {
-  let timer: NodeJS.Timeout;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(errorMsg));
-    }, timeoutMs);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    clearTimeout(timer);
-  });
-}
+// ---------------------------------------------------------------------------
+// Running on a normal server (Vercel imports the app instead)
+// ---------------------------------------------------------------------------
 
-// REST APIs
-app.get("/api/health", (req, res) => {
-  res.json({ status: "healthy", time: new Date().toISOString() });
-});
-
-app.post("/api/generate-report", async (req, res) => {
-  const { userData } = req.body;
-  const username = userData?.username || "Sovereign Woman";
-  const location = userData?.location || "Lagos";
-  const based_in = userData?.based_in || "Nigeria";
-  const home_situation = userData?.home_situation || "Living with parents";
-  const primary_goal = userData?.primary_goal || "University degree";
-  
-  const totalReclaimed = userData?.hoursReclaimed || 6.5;
-  const stressRating = userData?.averageStress || 45;
-  const score = userData?.score || 72;
-  const completionRate = userData?.completionRate || "75%";
-  
-  const systemPrompt = `You are Heyvin's weekly report engine. Generate a warm, specific, data-driven weekly summary for a young woman named ${username} based in ${based_in} who has a home situation of "${home_situation}" and is working toward "${primary_goal}". Write in a voice that feels like a trusted mentor — not a therapist, not a productivity app. Direct, warm, and real. Use her actual data (Sovereignty Score: ${score}, Hours Reclaimed: ${totalReclaimed}hrs, Completion Rate: ${completionRate}, Average Stress Level: ${stressRating}%).
-
-Write exactly 4 sections in plain text:
-1. "This Week" — 2-3 sentences summarizing what her data shows (hours reclaimed, top friction sources, best windows used)
-2. "What's Working" — 2 specific things her patterns show are going right (e.g. holding boundaries during demanding slots)
-3. "Next Week's Forecast" — predicted high-friction periods and best study windows based on her local timezone or environment patterns, with reasoning
-4. "Your Sovereignty Move" — ONE specific, actionable recommendation for next week. Not generic. Based on her actual data, designed specifically for her home situation of "${home_situation}" and goals of "${primary_goal}".
-
-Keep total response under 350 words. Do not use bullet points or markdown headings. Write in flowing paragraphs. Do not start with "This week" or "Dear". Keep sections separate only with a blank line and start each block with the exact label (e.g. "This Week: ", "What's Working: ", etc.).`;
-
-  try {
-    const ai = getAI();
-    if (!ai) {
-      throw new Error("No Gemini API client initialized");
-    }
-
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: "Generate my weekly sovereignty report based on my parameters.",
-        config: {
-          systemInstruction: systemPrompt,
-          temperature: 0.7
-        }
-      })
-    );
-
-    const reportText = response.text || "";
-    res.json({ report: reportText, success: true });
-  } catch (error: any) {
-    console.error("Gemini report generation failed:", error);
-    
-    // Provide a beautiful target-market fallback styled perfectly to prompt requirements
-    const fallbackReports: Record<string, string> = {
-      Lagos: `This Week: Your Lagos diary shows 6.8 hours reclaimed from noisy family slots this week. By checking in during early hours, you dodged peak traffic chaos and home grocery runs, securing critical pockets of academic focus.
-
-What's Working: Creating a solid boundary on Tuesday and Thursday mornings was a master game-changer. Logging a Sovereignty Score of ${score} reflects how fiercely you guarded this sacred time despite the heavy house demands.
-
-Next Week's Forecast: Weekday evenings are predicted to peak at 85% friction due to electrical blackouts and generators starting up nearby. Your best calm study window sits firmly between 7:00 AM and 10:00 AM before household chores double.
-
-Your Sovereignty Move: Silence your phone and lock your study space on Monday morning. One hour of focused effort early is worth three hours of struggling through noisy generator fumes in the evening.`,
-      Delhi: `This Week: Your Delhi logs show ${totalReclaimed} hours reclaimed, heavily powered by using your library slots and quiet rooftop breaks. Guarding these periods kept you resilient when family expectations around chores started to mount.
-
-What's Working: Your task completion hit ${completionRate}, showing amazing discipline. Shifting your toughest math and tech practice to the late night slots kept you 3 steps ahead of the domestic noise.
-
-Next Week's Forecast: Weekend afternoons will spike in friction due to incoming relatives and loud household gatherings. Your predictive calm sweet spot is Tuesday and Wednesday between 10:00 AM and 1:30 PM.
-
-Your Sovereignty Move: Say a polite 'no' to social invitations on Saturday afternoon. Invest that afternoon pocket in your competitive prep because your focus compounds when you choose boundaries over social pressure.`,
-      Mexico: `This Week: Mexico City has been busy, but you managed to secure ${totalReclaimed} hours of pure peace this week. You adapted quickly during high-stress moments and maintained your sovereignty metrics above target.
-
-What's Working: Logging your check-ins consistently let you recognize stress before it got overwhelming. You protected your study goals without feeling guilty, which is the ultimate strategy.
-
-Next Week's Forecast: Weekday evenings from 6:00 PM to 9:00 PM will continue to host your highest friction levels at home. Focus on studying during the afternoon shift while the house is naturally quiet.
-
-Your Sovereignty Move: Treat your afternoon slots like non-negotiable appointments. Put on your headphones, set a 2-hour timer, and show up for yourself first before any domestic task can creep in.`
-    };
-    
-    const selectedFallback = fallbackReports[location] || fallbackReports["Lagos"];
-    res.json({ report: selectedFallback, success: false, note: "simulated-fallback" });
-  }
-});
-
-app.post("/api/pattern-insights", async (req, res) => {
-  const { user_id, checkins, userData } = req.body;
-  const count = checkins?.length || 0;
-  const username = userData?.username || "Sovereign Woman";
-  const based_in = userData?.based_in || "Nigeria";
-  const home_situation = userData?.home_situation || "Living with parents";
-  const primary_goal = userData?.primary_goal || "University degree";
-  
-  const systemPrompt = `You are Heyvin's pattern intelligence engine. Generate a brief, warm 3-sentence analysis of these check-in patterns for a young woman named ${username} based in ${based_in} who has a home situation of "${home_situation}" and is working towards "${primary_goal}". 
-- Highlight recurring friction peaks (e.g. evening noise).
-- Praise her for morning/afternoon calm windows she created.
-- End with an encouraging, micro-strategic older-sister tip customized for a "${home_situation}" environment in "${based_in}".
-Keep response under 80 words. No titles, no bullet points, no generic platitudes. Make it direct and highly relatable.`;
-
-  try {
-    const ai = getAI();
-    if (!ai) {
-      throw new Error("No Gemini API client initialized");
-    }
-
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: `Analyze check-in logs containing ${count} entries. Last stress average is ${req.body.averageStress || 50}%.`,
-        config: {
-          systemInstruction: systemPrompt,
-          temperature: 0.7
-        }
-      })
-    );
-
-    const text = response.text || "";
-    res.json({ insights: text.trim(), success: true });
-  } catch (error: any) {
-    console.error("Gemini insights failed:", error);
-    
-    let fallbackText = "Your Lagos check-ins show stress peaks around 7:00 PM when household noise is high. However, your morning study sessions are incredibly calm and effective. Protect that early study hour fiercely — it's the foundation of your personal success.";
-    if (based_in === 'India' || based_in === 'India') {
-      fallbackText = "Your Delhi metrics show sudden stress peaks during weekend family gatherings. However, your Tuesday / Thursday study windows are beautiful sweet spots. Use noise isolation and stay on course — your future is compiling beautifully.";
-    } else if (based_in === 'Mexico') {
-      fallbackText = "Your CDMX logs highlight evening traffic and household chaos peaking after 6:00 PM. But your afternoon slots remain serene and highly productive. Keep securing those hours — every session reclaimed is a victory.";
-    }
-
-    res.json({
-      insights: fallbackText,
-      success: false
-    });
-  }
-});
-
-app.post("/api/rehearse-chat", async (req, res) => {
-  const { messages, systemPrompt, temperature } = req.body;
-  const username = req.body.username || "Sovereign Woman";
-  const based_in = req.body.based_in || "Nigeria";
-  const home_situation = req.body.home_situation || "Living with parents";
-  const primary_goal = req.body.primary_goal || "University degree";
-
-  try {
-    const ai = getAI();
-    if (!ai) {
-      throw new Error("No Gemini API client initialized");
-    }
-
-    const contents = (messages || []).map((m: any) => ({
-      role: m.role === 'model' || m.role === 'assistant' || m.role === 'coach' || m.role === 'family' ? 'model' : 'user',
-      parts: m.parts ? m.parts : [{ text: m.text }]
-    }));
-
-    if (contents.length === 0) {
-      contents.push({ role: 'user', parts: [{ text: "Evaluate my practice session" }] });
-    }
-
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: contents,
-        config: {
-          systemInstruction: systemPrompt,
-          temperature: temperature || 0.7
-        }
-      })
-    );
-
-    const aiText = response.text || "";
-    res.json({ text: aiText, success: true });
-  } catch (error: any) {
-    console.error("Server rehearsal chat failed:", error);
-
-    let userMsg = "";
-    if (messages && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      userMsg = lastMsg.text || (lastMsg.parts && lastMsg.parts[0]?.text) || "";
-    }
-
-    let score = "Excellent Assertive Posture";
-    let suggestions = "Your response is firm, respectful, and establishes study blocks perfectly.";
-    
-    const lower = userMsg.toLowerCase();
-    const referencesAcademics = lower.includes("exam") || lower.includes("study") || lower.includes("class") || lower.includes("assignment") || lower.includes("book") || lower.includes("degree");
-    
-    if (lower.includes("sorry") || lower.includes("please let me") || lower.includes("beg") || lower.includes("apologize")) {
-      score = "Appeasing Boundary Posture";
-      suggestions = "Avoid over-apologizing when protecting study time. You do not require permission to invest in your career.";
-    } else if (!referencesAcademics && userMsg.length > 0) {
-      score = "General Avoidance";
-      suggestions = "State your objective academic deadline clearly. Relatives respect tight assignments and schedules more easily.";
-    }
-
-    const fallbackText = `Heyvin Analysis [${score}]: ${suggestions} (Strategic Older-sister guidance: Staying firm keeps your academics protected from domestic chores in ${based_in}).`;
-    res.json({ text: fallbackText, success: false, note: "fallback-applied" });
-  }
-});
-
-// Analyze Journal Entry with Gemini & Mood detection fallback
-app.post("/api/analyze-journal", async (req, res) => {
-  const { content } = req.body;
-  if (!content || !content.trim()) {
-    return res.status(400).json({ error: "Content is required" });
-  }
-
-  const systemInstructions = `You are Heyvin's journal companion. Read this journal entry written by a young woman navigating a high-stress home. 
-Analyze and respond with a JSON object containing exactly two keys:
-1. "mood": Categorize the dominant mood as exactly one of: "Overwhelmed", "Heavy", "Okay", "Calm", "Strong".
-2. "reflection": In 2 sentences max, reflect back what you heard (validate), then offer one gentle reframe or forward-looking thought. Never be preachy. Sound like a wise friend, not a therapist.
-
-JSON format:
-{
-  "mood": "Overwhelmed" | "Heavy" | "Okay" | "Calm" | "Strong",
-  "reflection": "..."
-}`;
-
-  const ai = getAI();
-  if (!ai) {
-    // Intelligent local sentiment analysis fallback
-    let mood: 'Overwhelmed' | 'Heavy' | 'Okay' | 'Calm' | 'Strong' = "Okay";
-    const lower = content.toLowerCase();
-    
-    if (lower.includes("exhausted") || lower.includes("cry") || lower.includes("scream") || lower.includes("can't handle") || lower.includes("overwhelmed") || lower.includes("too much")) {
-      mood = "Overwhelmed";
-    } else if (lower.includes("heavy") || lower.includes("sad") || lower.includes("chores") || lower.includes("stuck") || lower.includes("tired") || lower.includes("burden")) {
-      mood = "Heavy";
-    } else if (lower.includes("proud") || lower.includes("strong") || lower.includes("conquer") || lower.includes("won") || lower.includes("resolved")) {
-      mood = "Strong";
-    } else if (lower.includes("calm") || lower.includes("peace") || lower.includes("chill") || lower.includes("quiet") || lower.includes("focus")) {
-      mood = "Calm";
-    }
-
-    const fallbacks: Record<string, string> = {
-      Overwhelmed: "That sounds incredibly stressful, and it is completely understandable that you are feeling swamped right now. Remember that taking even a brief three-minute breathing pause is a powerful way to reclaim your immediate head space.",
-      Heavy: "There is deep weight in balancing academic dreams with heavy household demands, and your feelings are entirely valid. You are taking brave steps, and tomorrow brings another opportunity to carve out your protected study pocket.",
-      Okay: "Thank you for offloading these thoughts safely here. It is a steady journey, and taking it one focused hour at a time is exactly how you write your future.",
-      Calm: "I am so glad you have stepped into this peaceful frequency today. Cherish these calm moments; they are a beautiful testament to the physical and mental boundaries you are successfully establishing.",
-      Strong: "Your resolve and mental clarity are absolute fire today! Continue riding this wave of high sovereignty, and protect those goals as fiercely as you did today."
-    };
-
-    return res.json({
-      mood,
-      ai_reflection: fallbacks[mood] || fallbacks.Okay,
-      success: true,
-      note: "local-simulation"
-    });
-  }
-
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: [{ role: "user", parts: [{ text: content }] }],
-        config: {
-          systemInstruction: systemInstructions,
-          temperature: 0.7,
-          responseMimeType: "application/json"
-        }
-      })
-    );
-
-    const text = response.text || "";
-    const parsed = JSON.parse(text);
-    res.json({ mood: parsed.mood || "Okay", ai_reflection: parsed.reflection || "I hear you, and your strength is clear.", success: true });
-  } catch (error) {
-    console.warn("AI Journal analysis failed, applying fallback:", error);
-    
-    // Intelligent local sentiment analysis fallback
-    let mood: 'Overwhelmed' | 'Heavy' | 'Okay' | 'Calm' | 'Strong' = "Okay";
-    const lower = content.toLowerCase();
-    
-    if (lower.includes("exhausted") || lower.includes("cry") || lower.includes("scream") || lower.includes("can't handle") || lower.includes("overwhelmed") || lower.includes("too much")) {
-      mood = "Overwhelmed";
-    } else if (lower.includes("heavy") || lower.includes("sad") || lower.includes("chores") || lower.includes("stuck") || lower.includes("tired") || lower.includes("burden")) {
-      mood = "Heavy";
-    } else if (lower.includes("proud") || lower.includes("strong") || lower.includes("conquer") || lower.includes("won") || lower.includes("resolved")) {
-      mood = "Strong";
-    } else if (lower.includes("calm") || lower.includes("peace") || lower.includes("chill") || lower.includes("quiet") || lower.includes("focus")) {
-      mood = "Calm";
-    }
-
-    const fallbacks: Record<string, string> = {
-      Overwhelmed: "That sounds incredibly stressful, and it is completely understandable that you are feeling swamped right now. Remember that taking even a brief three-minute breathing pause is a powerful way to reclaim your immediate head space.",
-      Heavy: "There is deep weight in balancing academic dreams with heavy household demands, and your feelings are entirely valid. You are taking brave steps, and tomorrow brings another opportunity to carve out your protected study pocket.",
-      Okay: "Thank you for offloading these thoughts safely here. It is a steady journey, and taking it one focused hour at a time is exactly how you write your future.",
-      Calm: "I am so glad you have stepped into this peaceful frequency today. Cherish these calm moments; they are a beautiful testament to the physical and mental boundaries you are successfully establishing.",
-      Strong: "Your resolve and mental clarity are absolute fire today! Continue riding this wave of high sovereignty, and protect those goals as fiercely as you did today."
-    };
-
-    res.json({
-      mood,
-      ai_reflection: fallbacks[mood] || fallbacks.Okay,
-      success: false,
-      note: "fallback-applied"
-    });
-  }
-});
-
-// Morning Briefing Daily Aggregator
-app.post("/api/morning-briefing", async (req, res) => {
-  const { userData } = req.body;
-  if (!userData) {
-    return res.status(400).json({ error: "User data is required" });
-  }
-
-  const {
-    dayOfWeek,
-    pendingTaskCount,
-    lastSovereigntyScore,
-    predictedSafeWindow,
-    lastJournalMood
-  } = userData;
-
-  const systemInstructions = `You are Heyvin's morning briefing engine. Given the user's data, write a crisp 3-sentence morning brief for a young woman starting her day.
-
-Sentence 1: Acknowledge today (e.g. "Happy ${dayOfWeek || 'Tuesday'}! Since ${dayOfWeek || 'Tuesdays'} usually offer quiet early hours, it's a great opportunity to start strong.")
-Sentence 2: Incorporate one specific detail from her data (e.g., her pending task count [${pendingTaskCount || 0} tasks], her last sovereignty rating [${lastSovereigntyScore || 70}/100], or her predicted safe study window for today [${predictedSafeWindow || '2-4 PM'}]).
-Sentence 3: One encouraging, forward-looking sentence about what to protect or prioritize today to secure her sovereignty.
-
-Sound like a sharp, warm mentor. No fluff. No generic, overly dramatic motivation. Keep the total response under 60 words.`;
-
-  const inputContext = `User data for briefing:
-- Day of week: ${dayOfWeek}
-- Pending tasks count: ${pendingTaskCount}
-- Last sovereignty score: ${lastSovereigntyScore}
-- Predicted safe window today: ${predictedSafeWindow}
-- Last logged journal mood: ${lastJournalMood || 'None'}`;
-
-  const ai = getAI();
-  if (!ai) {
-    // High quality personalized fallback content under 60 words
-    const s1 = `Happy ${dayOfWeek || 'Day'}! Since mornings are typically your sweet spot, utilize this quiet window before the household wakes.`;
-    const s2 = `You have ${pendingTaskCount || 2} key tasks pending and a predicted safe pocket today at ${predictedSafeWindow || '2:00 PM'}.`;
-    const s3 = `Make sure to safeguard those hours fiercely and claim your space today.`;
-    
-    return res.json({
-      briefing: `${s1} ${s2} ${s3}`,
-      success: true,
-      note: "local-simulation"
-    });
-  }
-
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: [{ role: "user", parts: [{ text: inputContext }] }],
-        config: {
-          systemInstruction: systemInstructions,
-          temperature: 0.7
-        }
-      })
-    );
-
-    const text = response.text || "";
-    res.json({ briefing: text.trim(), success: true });
-  } catch (error) {
-    console.warn("AI morning briefing failed, applying fallback:", error);
-    
-    // High quality personalized fallback content under 60 words
-    const s1 = `Happy ${dayOfWeek}! Since mornings are typically your sweet spot, utilize this quiet window before the household wakes.`;
-    const s2 = `You have ${pendingTaskCount || 2} key tasks pending and a predicted safe pocket at ${predictedSafeWindow || '2:00 PM'}.`;
-    const s3 = `Make sure to safeguard those hours fiercely and claim your space today.`;
-    
-    res.json({
-      briefing: `${s1} ${s2} ${s3}`,
-      success: false,
-      note: "fallback-applied"
-    });
-  }
-});
-
-// Premium Feature: Older Sister Support Hotline counselor endpoint
-app.post("/api/support/message", async (req, res) => {
-  const { message, category, counselor, userContext } = req.body;
-  if (!message) {
-    return res.status(400).json({ error: "Message text is required" });
-  }
-
-  const { username, basedIn, homeSituation } = userContext || {};
-
-  const systemInstructions = `You are ${counselor || 'an Older Sister Mentor'} at Heyvin.
-Your goal is to support and advise ${username || 'sister'}, a junior scholar operating under stressful domestic situations in ${basedIn || 'Lagos, Nigeria'}.
-She is living with: ${homeSituation || 'relatives'} and dealing with: "${category || 'Generic family pressure'}".
-
-Analyze her situation and write a deeply empathetic, highly encouraging, and strictly practical message. 
-Keep your response concise (between 80 to 140 words).
-
-In your answer:
-1. Speak with intense empathy, warmth, and sisterly care, acknowledging how difficult it is to balance intense research/software studies with intensive home or chore and electrical blackout responsibilities.
-2. Provide a concrete, tactical solution (e.g., an exact speech script she can use, how to negotiate a clear study window, or how to buffer spontaneous requests politely).
-3. Do not sound like a clinical chatbot. Use authentic local framing (e.g., if Lagos, speak directly about power generator cuts, heavy traffic, and respectful Nigerian family setups. If Delhi, talk about library slots, sibling interruptions, and Indian academic intensity).
-4. Do not include excessive bulleted bullet-points. Format as 2-3 short, beautifully spaced human-like paragraphs. No generic marketing or motivational buzzwords.`;
-
-  const inputContext = `User message: "${message}"
-Domestic background: Living in ${basedIn || 'Lagos'}, situation: "${homeSituation || 'spontaneous chores'}".`;
-
-  const ai = getAI();
-  if (!ai) {
-    // High-quality personalized local counselor fallback (silent simulation)
-    let fallbackReply = `Sister, I hear you so clearly. Protecting your time in ${basedIn || "Lagos"} is a daily battle. Remember, saying 'I will handle this chore immediately at 12:00 PM once this homework module is submitted' is far more effective than an abrupt argument. Refocus on your morning slot, we have your back.`;
-    
-    if (String(basedIn).toLowerCase() === "india" || String(counselor).toLowerCase().includes("devika")) {
-      fallbackReply = `I understand completely, dear. In Delhi, libraries and silent rooftop slots are our sacred shields. When noisy family functions arise, prepare a simple, elegant 'No' script ahead of time. Your technical degree is the key to your future. Try to study for 45 minutes without looking at chat alerts, and we will talk again.`;
-    } else if (String(category).toLowerCase().includes("power") || String(category).toLowerCase().includes("utility")) {
-      fallbackReply = `Utility stress is real and exhausting. Try to pre-download lectures and compile code offline. Safeguard your phone's battery strictly for study modules and configure an alarm for 5:30 AM before household noise schedules commence. You are doing so well!`;
-    }
-
-    return res.json({
-      reply: fallbackReply,
-      success: true,
-      note: "local-simulation"
-    });
-  }
-
-  try {
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: [{ role: "user", parts: [{ text: inputContext }] }],
-        config: {
-          systemInstruction: systemInstructions,
-          temperature: 0.8
-        }
-      }),
-      5000,
-      "Older Sister connection timed out"
-    );
-
-    res.json({ reply: response.text || "", success: true });
-  } catch (error: any) {
-    console.warn("[Hotline AI Response Failed] Fallback selected:", error.message || error);
-    
-    // Fallback engine
-    let fallbackReply = `Sister, I hear you so clearly. Protecting your time in Lagos is a daily battle. Remember, saying 'I will handle this chore immediately at 12:00 PM once this homework module is submitted' is far more effective than an abrupt argument. Refocus on your morning slot, we have your back.`;
-    
-    if (String(basedIn).toLowerCase() === "india" || String(counselor).toLowerCase().includes("devika")) {
-      fallbackReply = `I understand completely, dear. In Delhi, libraries and silent rooftop slots are our sacred shields. When noisy family functions arise, prepare a simple, elegant 'No' script ahead of time. Your technical degree is the key to your future. Try to study for 45 minutes without looking at chat alerts, and we will talk again.`;
-    } else if (String(category).toLowerCase().includes("power") || String(category).toLowerCase().includes("utility")) {
-      fallbackReply = `Utility stress is real and exhausting. Try to pre-download lectures and compile code offline. Safeguard your phone's battery strictly for study modules and configure an alarm for 5:30 AM before household noise schedules commence. You are doing so well!`;
-    }
-
-    res.json({ reply: fallbackReply, success: false, note: "counselor-fallback-applied" });
-  }
-});
-
-// Setup Vite Dev server / Serve built files in production
 async function start() {
-  if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
+  const built = thisFile.endsWith("server.js");
+  if (built || process.env.NODE_ENV === "production") {
+    const dist = built ? path.dirname(thisFile) : path.join(process.cwd(), "dist");
+    app.use(express.static(dist, { index: false }));
+    app.get("*", (_req, res) => { res.sendFile(path.join(dist, "index.html")); });
   } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
+    const { createServer } = await import("vite");
+    const vite = await createServer({ server: { middlewareMode: true }, appType: "spa" });
+    app.use(vite.middlewares);
   }
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`[Heyvin Server] running on http://localhost:${PORT} in ${process.env.NODE_ENV || 'development'} mode`);
-  });
+  app.listen(PORT, () => console.log(`Heyvin is running on http://localhost:${PORT}`));
 }
 
-if (!process.env.VERCEL) {
-  start();
-}
+if (!process.env.VERCEL && !process.env.HEYVIN_TEST) void start();
 
 export default app;

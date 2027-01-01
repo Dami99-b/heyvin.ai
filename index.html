@@ -1,48 +1,6 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <!-- ===== ROBUST GLOBAL POLYFILL ===== -->
-    <script>
-      /**
-       * Robust 'global' polyfill for browser environments.
-       * Uses a Proxy to intercept property assignments (like 'fetch') that are read-only
-       * on the native 'window' object, preventing crashes in Web3 and polyfill libraries.
-       */
-      (function() {
-        if (typeof window.global === 'undefined') {
-          const target = {
-            global: null,
-            process: { env: {} },
-            Buffer: window.Buffer || function() {}
-          };
-          
-          const globalObj = new Proxy(target, {
-            get(t, prop) {
-              if (prop === 'global') return globalObj;
-              if (prop in t) return t[prop];
-              const val = window[prop];
-              // Bind functions to window to avoid 'Illegal invocation'
-              if (typeof val === 'function') return val.bind(window);
-              return val;
-            },
-            set(t, prop, value) {
-              t[prop] = value;
-              return true;
-            },
-            has(t, prop) {
-              return prop in t || prop in window;
-            }
-          });
-          
-          // Ensure fetch is available on the proxy and writable
-          target.fetch = window.fetch.bind(window);
-          target.global = globalObj;
-          
-          window.global = globalObj;
-        }
-      })();
-    </script>
-
     <!-- ===== BASIC META ===== -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -58,7 +16,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='ap' x1='0%25' y1='100%25' x2='100%25' y2='0%25'%3E%3Cstop offset='0%25' stop-color='%234A1622'/%3E%3Cstop offset='60%25' stop-color='%237C2D3E'/%3E%3Cstop offset='100%25' stop-color='%23C9983A'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='180' height='180' rx='36' fill='url(%23ap)'/%3E%3Ctext x='90' y='115' font-family='Georgia,serif' font-size='72' font-weight='bold' fill='white' text-anchor='middle' letter-spacing='-2'%3EH%3C/text%3E%3C/svg%3E" />
 
     <!-- ===== SEO META TAGS ===== -->
-    <meta name="description" content="Heyvin AI — A completely private productivity companion for ambitious young women. Track your focus, understand domestic friction patterns, and protect your study time." />
+    <meta name="description" content="Heyvin AI — A study companion for ambitious young women that keeps your data in your own browser. Track your focus, understand domestic friction patterns, and protect your study time." />
     <meta name="keywords" content="Heyvin AI, focus companion, productivity, study tracker, women empowerment, private planner, sovereignty, focus timer" />
     <meta name="author" content="Heyvin Team" />
     <meta name="robots" content="index, follow" />
@@ -66,9 +24,9 @@
 
     <!-- ===== OPEN GRAPH / SOCIAL MEDIA ===== -->
     <meta property="og:title" content="Heyvin AI — Your Private Focus Companion" />
-    <meta property="og:description" content="Reclaim your focus, guard your time, and build your sovereignty with Heyvin AI — a completely private productivity companion for ambitious women." />
+    <meta property="og:description" content="Reclaim your focus, guard your time, and build your sovereignty with Heyvin AI — a study companion that keeps your data in your own browser." />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://heyvin.ai" />
+    <meta property="og:url" content="https://heyvinai.vercel.app/" />
     <meta property="og:site_name" content="Heyvin AI" />
     <meta property="og:locale" content="en_US" />
 
@@ -80,7 +38,7 @@
     <meta name="twitter:creator" content="@heyvinai" />
 
     <!-- ===== CANONICAL URL ===== -->
-    <link rel="canonical" href="https://heyvin.ai" />
+    <link rel="canonical" href="https://heyvinai.vercel.app/" />
 
     <!-- ===== PRELOAD FONTS (optional) ===== -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -93,7 +51,7 @@
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "Heyvin AI",
-        "description": "A completely private productivity companion for ambitious young women. Track your focus, understand domestic friction patterns, and protect your study time.",
+        "description": "A study companion for ambitious young women that keeps your data in your own browser. Track your focus, understand domestic friction patterns, and protect your study time.",
         "applicationCategory": "Productivity",
         "operatingSystem": "All",
         "browserRequirements": "Requires JavaScript",

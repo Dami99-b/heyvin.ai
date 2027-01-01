@@ -1,8 +1,11 @@
-import React, { useState, useEffect } from "react";
-import { motion } from "motion/react";
-import { FileText, Sparkles, RefreshCw, Image, Download, Share2, CornerDownRight, CheckCircle } from "lucide-react";
-import { WeeklyReport, UserProfile, CheckIn } from "../types";
-import { db } from "../lib/supabase";
+import { useState, useEffect } from "react";
+import { FileText, Sparkles, RefreshCw, Image, Share2, CheckCircle } from "lucide-react";
+import { WeeklyReport, UserProfile } from "../types";
+import { db } from "../lib/storage";
+import { weekStart } from "../lib/dates";
+import { currentScore } from "../lib/score";
+import { aboutMe, askServer } from "../lib/api";
+import { WrittenBy } from "./WrittenBy";
 
 interface WeeklyReportViewProps {
   user: UserProfile;
@@ -16,6 +19,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [showScreenshot, setShowScreenshot] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const thisWeek = weekStart();
 
   // Load from db on mount
   useEffect(() => {
@@ -26,90 +30,33 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
     const list = db.get<WeeklyReport>(user.uid, "weekly_reports");
     setHistory(list);
     
-    // Look for this week's report (e.g. current calendar week start)
-    const currentWeekStart = "2026-06-01"; // Fixed week starting range for demo consistency
-    const currentReport = list.find(r => r.week_start === currentWeekStart);
-    if (currentReport) {
-      setReport(currentReport);
-    }
+    setReport(list.find(r => r.week_start === thisWeek) ?? null);
   };
 
   const generateReport = async () => {
     setLoading(true);
     setErrorNotice(null);
     try {
-      const currentScoreObj = db.calculateSovereigntyScore(user.uid);
-      const checkins = db.get<CheckIn>(user.uid, "check_ins");
-      const totalReclaimed = checkins.reduce((acc: number, current: any) => acc + Number(current.hours_reclaimed || 0), 0);
-      
-      const payload = {
-        userData: {
-          username: user.username,
-          location: user.location,
-          based_in: user.based_in,
-          home_situation: user.home_situation,
-          primary_goal: user.primary_goal,
-          hoursReclaimed: totalReclaimed,
-          averageStress: checkins.length > 0 ? Math.floor(checkins.reduce((acc: number, current: any) => acc + Number(current.stress_level || 0), 0) / checkins.length) : 40,
-          score: currentScoreObj.score,
-          completionRate: "82%"
-        }
-      };
-
-      const res = await fetch("/api/generate-report", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      
-      // Save generating report to mock database
-      const weekStartStr = "2026-06-01";
+      const score = currentScore(user.uid).score;
+      const me = aboutMe(user, 7);
+      const data = await askServer<{ report: string }>("generate-report", { userData: { ...me, score } });
       const newReport: WeeklyReport = {
-        id: Math.random().toString(36).substr(2, 9),
+        id: Math.random().toString(36).slice(2, 11),
         user_id: user.uid,
-        week_start: weekStartStr,
-        report_text: data.report || "This Week: High consistency, 6.5 hours reclaimed...",
-        score: currentScoreObj.score,
-        hours_reclaimed: totalReclaimed,
-        created_at: new Date().toISOString()
+        week_start: thisWeek,
+        report_text: data.report,
+        score,
+        hours_reclaimed: me.hoursReclaimed,
+        created_at: new Date().toISOString(),
+        check_ins: me.checkIns,
+        source: data.source,
       };
-
-      db.upsert(user.uid, "weekly_reports", newReport);
-      setReport(newReport);
+      // One report for each week: writing it again replaces it.
+      const others = db.get<WeeklyReport>(user.uid, "weekly_reports").filter(r => r.week_start !== thisWeek);
+      db.save(user.uid, "weekly_reports", [...others, newReport]);
       loadReports();
-      
-      if (data.note === "simulated-fallback") {
-        setErrorNotice("No API key set - loaded simulated local intelligence successfully!");
-      }
-    } catch (e) {
-      console.error(e);
-      setErrorNotice("Connection timed out - fallback simulation activated.");
-      // Force seeding of custom fallback
-      const weekStartStr = "2026-06-01";
-      const precalc = db.calculateSovereigntyScore(user.uid);
-      
-      let countryText = `This Week: Your Lagos diary shows 6.5 hours reclaimed from noisy family slots this week. By checking in during early hours, you dodged peak traffic chaos and home grocery runs.\n\nWhat's Working: Creating a solid boundary during Wednesday mornings was a master game-changer. Logging a Sovereignty Score of ${precalc.score} reflects how fiercely you guarded this time.\n\nNext Week's Forecast: Weekday evenings are predicted to peak at 85% friction due to electrical outages. Your best calm study window sits firmly between 7:00 AM and 10:00 AM.\n\nYour Sovereignty Move: Silence your phone and lock your study space on Monday morning. One hour of focused effort early is worth three hours struggling through noisy generator noise in the evening.`;
-      
-      if (user.location === 'Delhi') {
-        countryText = `This Week: Your Delhi logs show 8.2 hours reclaimed, heavily powered by using your library slots and quiet rooftop breaks.\n\nWhat's Working: Shifting your toughest math and tech practice to the late night slots kept you 3 steps ahead of the domestic noise.\n\nNext Week's Forecast: Weekend afternoons will spike in friction due to incoming relatives. Your predictive calm sweet spot is Tuesday and Wednesday between 10:00 AM and 1:30 PM.\n\nYour Sovereignty Move: Say a polite 'no' to social invitations on Saturday afternoon. Invest that afternoon pocket in your competitive computer prep.`;
-      } else if (user.location === 'Mexico') {
-        countryText = `This Week: Mexico City has been busy, but you managed to secure 7.4 hours of pure peace this week. You adapted quickly during high-stress moments.\n\nWhat's Working: Logging your check-ins consistently let you recognize stress before it got overwhelming.\n\nNext Week's Forecast: Weekday evenings from 6:00 PM to 9:00 PM will continue to host your highest friction levels. Focus on studying during the afternoon shift.\n\nYour Sovereignty Move: Treat your afternoon slots like non-negotiable appointments. Put on your headphones, set a 2-hour timer, and show up for yourself.`;
-      }
-
-      const backup: WeeklyReport = {
-        id: Math.random().toString(36).substr(2, 9),
-        user_id: user.uid,
-        week_start: weekStartStr,
-        report_text: countryText,
-        score: precalc.score,
-        hours_reclaimed: 6.5,
-        created_at: new Date().toISOString()
-      };
-      
-      db.upsert(user.uid, "weekly_reports", backup);
-      setReport(backup);
-      loadReports();
+    } catch (error) {
+      setErrorNotice((error as Error).message);
     } finally {
       setLoading(false);
     }
@@ -127,8 +74,6 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
 
     if (!text) return sectionsObj;
 
-    const lower = text.toLowerCase();
-    
     // Split by newline and attempt sorting
     const blocks = text.split(/\n+/);
     blocks.forEach(block => {
@@ -164,7 +109,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
 
   const handleShareClipboard = () => {
     setCopiedLink(true);
-    navigator.clipboard.writeText(`I reclaimed ${report?.hours_reclaimed || 6.5} hours of focus time this week! Sovereignty Score: ${report?.score || 78} pts. Compiled on Heyvin AI.`);
+    navigator.clipboard.writeText(`I protected ${report?.hours_reclaimed ?? 0} hours of focus time this week. Sovereignty score: ${report?.score ?? 0}. Counted with Heyvin.`);
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
@@ -181,11 +126,11 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
             {stealthActive ? "Weekly Study Syllabus" : "Weekly Sovereignty Report"}
           </h2>
           <p className="text-sm text-gray-500 mt-1">
-            {stealthActive ? "Academic review metrics and productivity performance digests." : "Personal data-driven coaching digests, looking back at hours protected and predicting friction spikes."}
+            {stealthActive ? "Academic review metrics and productivity performance digests." : "A look back at your week, from your own check-ins."}
           </p>
         </div>
         
-        {!report && (
+        {(!report || report.week_start === thisWeek) && (
           <button
             onClick={generateReport}
             disabled={loading}
@@ -196,7 +141,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
             }`}
           >
             {loading ? <RefreshCw size={14} className="animate-spin" /> : <Sparkles size={14} />}
-            {loading ? "Generating report..." : "Compile Weekly Digest"}
+            {loading ? "Writing..." : report ? "Write it again" : "Write this week's report"}
           </button>
         )}
       </div>
@@ -210,7 +155,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
       {loading && (
         <div className="flex flex-col items-center justify-center py-20 space-y-4">
           <div className={`w-8 h-8 border-4 border-t-transparent rounded-full animate-spin ${stealthActive ? "border-blue-600" : "border-amber-900"}`} />
-          <p className="text-xs text-gray-500 font-medium animate-pulse">Running data aggregation via Heyvin AI engine...</p>
+          <p className="text-xs text-gray-500 font-medium animate-pulse">Reading your week...</p>
         </div>
       )}
 
@@ -223,9 +168,12 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
           }`}>
             <div>
               <span className={`text-lg font-bold font-serif ${stealthActive ? "font-sans text-gray-800" : "text-amber-950"}`}>
-                Week Beginning: Jun 1, 2026
+                Week of {new Date(`${report.week_start}T12:00:00`).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" })}
               </span>
-              <p className="text-xs text-gray-400 mt-0.5">Calculated from 7 environment check-ins</p>
+              {report.check_ins !== undefined && (
+                <p className="text-xs text-gray-500 mt-0.5">From {report.check_ins} check-in{report.check_ins === 1 ? "" : "s"}</p>
+              )}
+              <WrittenBy source={report.source} className="mt-0.5" />
             </div>
             <div className="flex items-center gap-3">
               <div className={`px-3 py-1 rounded-full text-xs font-bold ${
@@ -304,7 +252,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
                   <div className="flex items-end justify-between border-t border-white/10 pt-4 mt-6">
                     <div>
                       <span className="text-[10px] uppercase opacity-75 font-mono">SOVEREIGNTY SCORE</span>
-                      <p className="text-lg font-bold font-serif">{report.score} pts · Week 8</p>
+                      <p className="text-lg font-bold font-serif">{report.score} pts</p>
                     </div>
                     <span className="text-[11px] font-bold tracking-widest opacity-80 uppercase leading-none pb-1">
                       HEYVIN
@@ -317,7 +265,7 @@ export default function WeeklyReportView({ user, stealthActive }: WeeklyReportVi
                   <div>
                     <h6 className="text-xs font-bold uppercase text-gray-500 mb-1">Share Achievement</h6>
                     <p className="text-xs text-gray-500 leading-relaxed">
-                      Heyvin keeps your private journaling, check-ins, and rehearsals 100% encrypted on your local database. Only beautiful statistics badges like this poster showing hours reclaimed can be safely screenshot and shared to motivate friends.
+                      Your journal and check-ins stay in this browser. Share only what you choose, like this card.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

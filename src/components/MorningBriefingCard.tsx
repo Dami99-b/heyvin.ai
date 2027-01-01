@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from "react";
-import { db } from "../lib/supabase";
-import { Sparkles, Calendar, Loader2 } from "lucide-react";
+import { useState, useEffect } from "react";
+import { db } from "../lib/storage";
+import { dayOf } from "../lib/dates";
+import { askOnce, type Source } from "../lib/api";
+import { WrittenBy } from "./WrittenBy";
+import { Sparkles, Loader2 } from "lucide-react";
 
 interface BriefingRecord {
   id: string;
@@ -14,8 +17,7 @@ interface MorningBriefingCardProps {
   userId: string;
   stealthActive: boolean;
   pendingTasksCount: number;
-  lastSovereigntyScore: number;
-  predictedSafeWindow: string;
+  calmestTime?: string;
   lastJournalMood?: string;
 }
 
@@ -23,17 +25,17 @@ export function MorningBriefingCard({
   userId,
   stealthActive,
   pendingTasksCount,
-  lastSovereigntyScore,
-  predictedSafeWindow,
+  calmestTime,
   lastJournalMood
 }: MorningBriefingCardProps) {
   const [briefingText, setBriefingText] = useState<string>("");
+  const [source, setSource] = useState<Source | undefined>();
   const [loading, setLoading] = useState<boolean>(true);
 
   useEffect(() => {
     async function loadOrCreateBriefing() {
       setLoading(true);
-      const todayStr = new Date().toISOString().split("T")[0];
+      const todayStr = dayOf(new Date());
       
       // Try to read from db cache
       const cached = db.get<BriefingRecord>(userId, "daily_briefings");
@@ -41,55 +43,38 @@ export function MorningBriefingCard({
 
       if (todayBrief) {
         setBriefingText(todayBrief.content);
+        setSource("ai");
         setLoading(false);
         return;
       }
 
-      // If nothing cached, let's trigger call to Gemini route /api/morning-briefing
       try {
-        const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-        const dayOfWeek = dayNames[new Date().getDay()];
-
-        const response = await fetch("/api/morning-briefing", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userData: {
-              dayOfWeek,
-              pendingTaskCount: pendingTasksCount,
-              lastSovereigntyScore: lastSovereigntyScore,
-              predictedSafeWindow: predictedSafeWindow,
-              lastJournalMood: lastJournalMood || "Okay"
-            }
-          })
+        const data = await askOnce<{ briefing: string }>("morning-briefing", {
+          userData: {
+            dayOfWeek: new Date().toLocaleDateString("en", { weekday: "long" }),
+            pendingTaskCount: pendingTasksCount,
+            calmestTime,
+            lastJournalMood,
+          },
         });
-
-        const resData = await response.json();
-        const text = resData.briefing || "Welcome of the day. Reclaim focus early before household requests emerge.";
-
-        // save into cache database
-        const newRecord: BriefingRecord = {
-          id: Math.random().toString(36).substring(2, 11),
-          user_id: userId,
-          briefing_date: todayStr,
-          content: text,
-          created_at: new Date().toISOString()
-        };
-
-        db.upsert(userId, "daily_briefings", newRecord);
-        setBriefingText(text);
+        setBriefingText(data.briefing);
+        setSource(data.source);
+        if (data.source === "ai") { // one AI note a day is enough
+          db.upsert<BriefingRecord>(userId, "daily_briefings", {
+            id: Math.random().toString(36).substring(2, 11), user_id: userId, briefing_date: todayStr,
+            content: data.briefing, created_at: new Date().toISOString(),
+          });
+        }
       } catch (error) {
-        console.error("Failed to generate morning brief, using fallback:", error);
-        setBriefingText(
-          `Happy ${new Date().toLocaleDateString("en", { weekday: "long" })}! mornings are typically your sweet spot, utilize this quiet window before the household wakes. You have ${pendingTasksCount} key tasks pending and a predicted safe pocket around ${predictedSafeWindow}. Make sure to safeguard those hours fiercely and claim your space today.`
-        );
+        setBriefingText((error as Error).message);
+        setSource(undefined);
       } finally {
         setLoading(false);
       }
     }
 
     loadOrCreateBriefing();
-  }, [userId, pendingTasksCount, lastSovereigntyScore, predictedSafeWindow, lastJournalMood]);
+  }, [userId]); // once a day, not again for every task that is ticked off
 
   const readableDate = new Date().toLocaleDateString("en-US", {
     weekday: "long",
@@ -120,17 +105,15 @@ export function MorningBriefingCard({
       {loading ? (
         <div className="py-4 flex items-center gap-3 text-xs text-gray-500 font-sans">
           <Loader2 size={16} className="animate-spin text-[#7C2D3E]" />
-          <span>Synthesizing today's sovereignty forecast logs...</span>
+          <span>Writing today's note...</span>
         </div>
       ) : (
         <p className="font-serif text-[15px] leading-relaxed text-[#1A1414] italic">
-          "{briefingText}"
+          {briefingText}
         </p>
       )}
 
-      <div className="text-[10px] text-gray-400 font-sans">
-        💡 {stealthActive ? "Analysis compiled from curriculum task syllabus." : "Weekly routine summary prepared successfully."}
-      </div>
+      <WrittenBy source={source} />
     </div>
   );
 }

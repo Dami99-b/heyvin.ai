@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Sparkles, Brain, ArrowRight, CheckCircle2, ChevronRight, HelpCircle, CornerDownRight, Volume2, Shield } from "lucide-react";
-import { RehearseSession, UserProfile } from "../types";
-import { db } from "../lib/supabase";
+import { CheckCircle2, ChevronRight, Volume2 } from "lucide-react";
+import { UserProfile } from "../types";
+import { db } from "../lib/storage";
 import { getAffirmation } from "../data/affirmations";
-import { generateGeminiContent } from "../lib/gemini";
+import { aboutMe, askServer, type Source } from "../lib/api";
+import { WrittenBy } from "./WrittenBy";
 
 interface RehearsePlaygroundProps {
   user: UserProfile;
@@ -58,6 +59,7 @@ export default function RehearsePlayground({ user, stealthActive, onSessionCompl
   const [transcript, setTranscript] = useState<{ sender: 'user' | 'family' | 'coach', text: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [source, setSource] = useState<Source | undefined>();
 
   const handleStartPractice = (sit: Situation) => {
     setSelectedSituation(sit);
@@ -78,61 +80,15 @@ export default function RehearsePlayground({ user, stealthActive, onSessionCompl
     setLoading(true);
 
     try {
-      const systemPrompt = `You are Heyvin's supportive AI boundary-setting success coach. 
-The user is ${user.username}, located/based in ${user.based_in || user.location}, living with: ${user.home_situation || 'family'}, with the primary goal of: ${user.primary_goal || 'starting a business'}.
-The user is practicing saying "no" and establishing key study/career boundaries in their life.
-Scenario they are responding to: "${selectedSituation.situation}"
-Your goal is to analyze the user's rehearsal response attempt ("${userMsg}") and write a brief, warm, expert Older Sister response analyzing their boundary style.
-
-Evaluate their attempt and categorize it dynamically into one of these:
-1) "Excellent Assertive Posture" (if they are firm, gentle, polite, and set clear boundaries without apology)
-2) "Appeasing Boundary Posture" (if they over-apologize, say "sorry", or ask for permission)
-3) "General Avoidance" (if they don't address the boundary directly or try to escape it)
-
-Write exactly 1 response block:
-Heyvin Analysis [Selected Posture Name]: <Your detailed older sister advice here explaining what they did well, why it matters for their goal: "${user.primary_goal || 'success'}", and a practical tip about managing "${user.home_situation || 'their living boundaries'}" in "${user.based_in || user.location}">.
-
-Write in a direct, warm, relatable older-sister voice. Bring in specific local context about living with ${user.home_situation || 'strict families'} in ${user.based_in || 'their home city'}. Keep response under 100 words.`;
-
-      const aiResponseText = await generateGeminiContent(
-        [
-          { role: 'user', text: `Here is my response to the situation: "${userMsg}"` }
-        ],
-        systemPrompt,
-        0.7
-      );
-
-      setTranscript(prev => [...prev, { 
-        sender: 'coach', 
-        text: aiResponseText
-      }]);
-      
-      setFeedback(aiResponseText);
+      const data = await askServer<{ text: string }>("rehearse-chat", {
+        userData: aboutMe(user), situation: selectedSituation.situation, reply: userMsg,
+      });
+      setTranscript(prev => [...prev, { sender: 'coach', text: data.text }]);
+      setFeedback(data.text);
+      setSource(data.source);
       setMode('result');
-    } catch (err) {
-      console.error("Gemini live practice analysis failed:", err);
-      // Fallback keyword analysis if key is missing or request fails
-      let score = "Excellent Assertive Posture";
-      let suggestions = "Your response is firm, respectful, and establishes study blocks perfectly.";
-      
-      const lower = userMsg.toLowerCase();
-      const referencesAcademics = lower.includes("exam") || lower.includes("study") || lower.includes("class") || lower.includes("assignment");
-      
-      if (lower.includes("sorry") || lower.includes("please let me") || lower.includes("beg")) {
-        score = "Appeasing Boundary Posture";
-        suggestions = "Avoid over-apologizing when protecting study time. You do not require permission to invest in your career.";
-      } else if (!referencesAcademics) {
-        score = "General Avoidance";
-        suggestions = "State your objective academic deadline clearly. Relatives respect tight assignments and schedules more easily.";
-      }
-
-      const fallbackText = `Heyvin Analysis [${score}]: ${suggestions}`;
-      setTranscript(prev => [...prev, { 
-        sender: 'coach', 
-        text: fallbackText 
-      }]);
-      setFeedback(fallbackText);
-      setMode('result');
+    } catch (error) {
+      setTranscript(prev => [...prev, { sender: 'coach', text: (error as Error).message }]);
     } finally {
       setLoading(false);
     }
@@ -142,7 +98,7 @@ Write in a direct, warm, relatable older-sister voice. Bring in specific local c
     // Generate affirmation & pass back to App.tsx to display full overlay
     const randAffText = getAffirmation(85); // High stress context
     
-    // Write activity to supabase Activity logs
+    // Note it in the activity list
     const activities = db.get<any>(user.uid, "circle_activity");
     activities.unshift({
       id: Math.random().toString(36).substr(2, 9),
@@ -325,10 +281,10 @@ Write in a direct, warm, relatable older-sister voice. Bring in specific local c
                   <>
                     <button 
                       type="button" 
-                      onClick={() => setUserInput("Mom, I absolute want to run the chores! I will go to the market at 4 PM right after this online exam ends.")} 
+                      onClick={() => setUserInput("Mom, I really want to run the chores! I will go to the market at 4 PM right after this online exam ends.")} 
                       className="px-3 py-2 text-left rounded-xl border border-gray-100 bg-gray-50/50 hover:bg-gray-100/70 hover:border-gray-200 transition-all font-sans text-xs text-gray-600 cursor-pointer"
                     >
-                      💡 <strong>Delay Proposal:</strong> "Mom, I absolute want to do it! I can go at 4 PM right after..."
+                      💡 <strong>Delay Proposal:</strong> "Mom, I really want to do it! I can go at 4 PM right after..."
                     </button>
                     <button 
                       type="button" 
@@ -395,12 +351,13 @@ Write in a direct, warm, relatable older-sister voice. Bring in specific local c
                 Session Complete!
               </h3>
               <p className="text-xs text-gray-500 leading-relaxed font-sans px-4">
-                You tested your assertiveness boundary under pressure. Practicing these scenarios builds the automatic neural confidence you need when handling sudden domestic expectations.
+                You practised saying it out loud once. It gets easier each time.
               </p>
             </div>
 
             <div className="p-4 bg-green-50/50 border border-green-100/50 rounded-xl text-left text-xs leading-relaxed text-green-800 font-sans">
-              <strong>Coach Review Advice:</strong> {feedback}
+              <strong>What the coach says:</strong> {feedback}
+              <WrittenBy source={source} className="mt-2" />
             </div>
 
             <button

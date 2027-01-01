@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { CheckIn } from "../types";
-import { db } from "../lib/supabase";
+import { db } from "../lib/storage";
+import { addDays, dayOf } from "../lib/dates";
 import { motion, AnimatePresence } from "motion/react";
-import { Info, HelpCircle, Activity } from "lucide-react";
+import { Info } from "lucide-react";
 
 interface FrictionHeatmapViewProps {
   userId: string;
@@ -29,18 +30,13 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
     const data: { dateStr: string; dayName: string; avgStress: number; count: number; date: Date }[][] = [];
     const today = new Date();
     
-    // We want to end on today (Saturday of the current week, or just today)
-    // To make a clean 13-week grid, we can find the Sunday of 12 weeks ago
-    const startOfWeekOffset = today.getDay(); // 0 is Sunday, etc.
-    const totalDays = 13 * 7;
-    const startDate = new Date(today);
-    startDate.setDate(today.getDate() - totalDays + 1);
+    // 13 columns that start on a Sunday, so that each row is the weekday it says
+    const startDate = addDays(today, -today.getDay() - 12 * 7);
 
     // Group check-ins by date
     const checkInsByDate: Record<string, CheckIn[]> = {};
     checkIns.forEach((c) => {
-      // support both ISO timestamp or split date
-      const dateStr = c.date.includes("T") ? c.date.split("T")[0] : c.date;
+      const dateStr = dayOf(new Date(c.created_at));
       if (!checkInsByDate[dateStr]) {
         checkInsByDate[dateStr] = [];
       }
@@ -54,7 +50,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
     for (let w = 0; w < 13; w++) {
       const week: typeof data[0] = [];
       for (let d = 0; d < 7; d++) {
-        const dateStr = current.toISOString().split("T")[0];
+        const dateStr = dayOf(current);
         const dayLogs = checkInsByDate[dateStr] || [];
         
         let avgStress = -1;
@@ -120,28 +116,11 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
 
     // Current Streak calculation
     let currentStreak = 0;
-    const sortedDays = [...flatDays].sort((a, b) => b.date.getTime() - a.date.getTime());
-    // Start measuring from today or yesterday
-    const todayStr = new Date().toISOString().split("T")[0];
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split("T")[0];
-
-    const hasLogToday = checkIns.some(c => c.date === todayStr);
-    const hasLogYesterday = checkIns.some(c => c.date === yesterdayStr);
-
-    if (hasLogToday || hasLogYesterday) {
-      let runDate = hasLogToday ? new Date() : yesterday;
-      while (true) {
-        const runStr = runDate.toISOString().split("T")[0];
-        const hasLog = checkIns.some(c => c.date === runStr);
-        if (hasLog) {
-          currentStreak++;
-          runDate.setDate(runDate.getDate() - 1);
-        } else {
-          break;
-        }
-      }
+    const logged = new Set(loggedDays.map((d) => d.dateStr));
+    let day = logged.has(dayOf(new Date())) ? new Date() : addDays(new Date(), -1); // today can still come
+    while (logged.has(dayOf(day))) {
+      currentStreak++;
+      day = addDays(day, -1);
     }
 
     return {
@@ -150,7 +129,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
       hardestRange: maxStretchAvg > 0 ? `${hardestRange} (Avg ${Math.round(maxStretchAvg)}%)` : "None recorded",
       currentStreak,
     };
-  }, [flatDays, checkIns]);
+  }, [flatDays]);
 
   // Color mapper
   const getColor = (avgStress: number) => {
@@ -190,7 +169,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
           {stealthActive ? "Task & Activity Matrix" : "Friction Intensity Heatmap"}
         </h1>
         <p className="text-xs font-sans text-gray-500 mt-1 uppercase tracking-wider font-semibold">
-          {stealthActive ? "Visual log of schedule completion patterns" : "90-day comprehensive audit of household friction triggers"}
+          {stealthActive ? "Visual log of schedule completion patterns" : "Your check-ins over the last 13 weeks"}
         </p>
       </div>
 
@@ -204,14 +183,14 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
 
         {/* Heatmap Visualized Container */}
         <div className="flex flex-col items-start overflow-x-auto pb-4">
-          <div className="min-w-[640px]">
+          <div className="min-w-[305px]">
             {/* Months row */}
             <div className="flex pl-8 mb-2 h-4 text-[10px] font-semibold text-[#7A6860] uppercase tracking-wider relative">
               {monthLabels.map((lbl, idx) => (
                 <div
                   key={idx}
                   className="absolute"
-                  style={{ left: `${32 + lbl.colIdx * 43}px` }}
+                  style={{ left: `${32 + lbl.colIdx * 21}px` }}
                 >
                   {lbl.text}
                 </div>
@@ -221,9 +200,9 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
             {/* Grid Row layout */}
             <div className="flex">
               {/* Day Labels Column */}
-              <div className="flex flex-col gap-[3px] text-[10px] font-semibold text-gray-400 w-8 pr-2 pt-[2px] justify-between h-[155px]">
+              <div className="flex flex-col gap-[3px] text-[10px] font-semibold text-gray-400 w-8 pr-2 pt-[2px] justify-between h-[144px]">
                 {rowLabels.map((r, i) => (
-                  <span key={i} className="text-right inline-block h-[19px]">
+                  <span key={i} className="text-right inline-block h-[18px]">
                     {r}
                   </span>
                 ))}
@@ -234,6 +213,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
                 {gridData.map((week, colIdx) => (
                   <div key={colIdx} className="flex flex-col gap-[3px]">
                     {week.map((day, rowIdx) => {
+                      if (day.date > new Date()) return <div key={rowIdx} className="w-[18px] h-[18px]" />; // not yet
                       const bgCol = getColor(day.avgStress);
                       return (
                         <div
@@ -251,7 +231,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
                           }}
                           onMouseLeave={() => setHoveredDay(null)}
                           style={{ backgroundColor: bgCol }}
-                          className="w-[19px] h-[19px] rounded-sm transition-all hover:scale-110 cursor-help"
+                          className="w-[18px] h-[18px] rounded-sm transition-all hover:scale-110 cursor-help"
                         />
                       );
                     })}
@@ -263,10 +243,10 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
         </div>
 
         {/* Legend */}
-        <div className="mt-4 flex flex-wrap items-center justify-between text-xs pt-4 border-t border-[#EDE8E0]">
-          <div className="flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs pt-4 border-t border-[#EDE8E0]">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-gray-400 font-sans text-[11px]">Friction Level:</span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
               <div className="w-3.5 h-3.5 rounded-sm bg-[#EDE8E0]" />
               <span className="text-[10px] text-[#7A6860] uppercase tracking-wider font-extrabold mr-2">No Logs</span>
               <div className="w-3.5 h-3.5 rounded-sm" style={{ backgroundColor: stealthActive ? "#3B82F6" : "#1E6645" }} />
@@ -281,7 +261,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
           </div>
 
           <p className="text-[11px] font-sans text-gray-500 font-medium">
-            <strong>{stats.totalLogged}</strong> days logged in last 90 days.
+            <strong>{stats.totalLogged}</strong> days with a check-in in the last 13 weeks.
           </p>
         </div>
       </div>
@@ -297,7 +277,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
             {stats.calmestDay}
           </h4>
           <p className="text-[10px] font-sans text-gray-400 mt-1">
-            {stealthActive ? "Days with maximum scheduled study hours" : "Lowest logged household tension levels"}
+            {stealthActive ? "Days with maximum scheduled study hours" : "The lowest average stress in a day"}
           </p>
         </div>
 
@@ -323,7 +303,7 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
             {stats.currentStreak} {stats.currentStreak === 1 ? "Day" : "Days"}
           </h4>
           <p className="text-[10px] font-sans text-gray-400 mt-1">
-            {stealthActive ? "Unbroken daily routine updates" : "Consecutive days protecting sovereignty"}
+            {stealthActive ? "Unbroken daily routine updates" : "Days in a row with a check-in"}
           </p>
         </div>
       </div>
@@ -332,9 +312,9 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
       <div className="p-4 rounded-xl border border-orange-100 bg-amber-50/20 flex gap-3 text-xs leading-relaxed text-[#7A6860]">
         <Info className="flex-shrink-0 text-amber-700 w-4 h-4 mt-0.5" />
         <div>
-          <p className="font-semibold text-amber-950 font-serif">Deep Sovereignty Insights</p>
+          <p className="font-semibold text-amber-950 font-serif">How to read this</p>
           <p className="mt-0.5 font-sans">
-            This map displays your domestic friction patterns over the past quarter. Each box marks an individual day. Hover to trace trends, identify recurrent patterns, and protect critical study windows before relatives or responsibilities request them.
+            Each box is one day, coloured by the average stress in your check-ins. Empty boxes are days without one. Hover over a box for the details.
           </p>
         </div>
       </div>
@@ -359,15 +339,15 @@ export function FrictionHeatmapView({ userId, stealthActive }: FrictionHeatmapVi
             </p>
             <p className="text-[11px] text-slate-300">
               {hoveredDay.avgStress === -1 ? (
-                <span>No incidents logged</span>
+                <span>No check-in</span>
               ) : (
                 <span>
-                  Avg Tension: <strong className="text-amber-400">{Math.round(hoveredDay.avgStress)}%</strong>
+                  Average stress: <strong className="text-amber-400">{Math.round(hoveredDay.avgStress)}%</strong>
                 </span>
               )}
             </p>
             <p className="text-[10px] text-gray-400 mt-0.5">
-              {hoveredDay.count} {hoveredDay.count === 1 ? "audit session" : "audit sessions"}
+              {hoveredDay.count} {hoveredDay.count === 1 ? "check-in" : "check-ins"}
             </p>
           </motion.div>
         )}
